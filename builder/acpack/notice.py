@@ -42,8 +42,12 @@ def _credit(record: dict, license_id: str) -> str:
     return line
 
 
-def render_notice(info: dict, links: dict) -> str:
-    license_id = pack_license(info, links)
+def render_notice(info: dict, links: dict, license_id: str = None, pack_files: dict = None) -> str:
+    """license_id: the pack's, when the builder has combined it from every file (default: from the upstream files and
+    ownFiles). pack_files: {path: {"license", "author", "source", "licenseNote"}} of the files the scene's exporter
+    wrote; those under a license other than the pack's are credited with the others."""
+    license_id = license_id or pack_license(info, links)
+    upstreams = (links or {}).get("upstreams", [])
     changes = info.get("changes", [])
     if not changes:
         raise ValueError("a pack's NOTICE lists our changes with their dates; none given")
@@ -59,27 +63,34 @@ def render_notice(info: dict, links: dict) -> str:
         f"This pack as a whole is licensed under **{license_id}** (see COPYING). Files listed under *Other licenses*"
         " keep their own license.",
         "",
-        "## Upstream",
-        "",
     ]
-    for upstream in links["upstreams"]:
-        lines.append(f"- **{upstream['name']}**: <{upstream['repo']}> at commit `{upstream['commit']}`,"
-                     f" {upstream['license']}")
-        authors = info.get("authors", {}).get(upstream["name"], [])
-        if authors:
-            lines.append(f"  - Authors: {', '.join(authors)}")
-    lines += ["", "The original work remains the work of its authors.", "", "## Changes", "",
-              f"Modifications Copyright (C) {years} {PUBLISHER}.", ""]
+    if upstreams:
+        lines += ["## Upstream", ""]
+        for upstream in upstreams:
+            lines.append(f"- **{upstream['name']}**: <{upstream['repo']}> at commit `{upstream['commit']}`,"
+                         f" {upstream['license']}")
+            authors = info.get("authors", {}).get(upstream["name"], [])
+            if authors:
+                lines.append(f"  - Authors: {', '.join(authors)}")
+        lines += ["", "The original work remains the work of its authors.", "", "## Changes", "",
+                  f"Modifications Copyright (C) {years} {PUBLISHER}.", ""]
+    else:
+        lines += ["## History", "", f"Copyright (C) {years} {PUBLISHER}.", ""]
     lines += [f"- {change['date']}: {change['change']}" for change in sorted(changes, key=lambda c: c["date"])]
 
-    others = []
-    for upstream in links["upstreams"]:
+    others, credited = [], set()
+    for upstream in upstreams:
         for record in upstream["files"]:
             own_license = record.get("license")
             if own_license and own_license != upstream["license"]:
                 others.append(_credit(record, own_license))
+                credited.add(record["path"])
     for record in info.get("ownFiles", []):
         others.append(_credit({**record, "author": record.get("author", PUBLISHER)}, record["license"]))
+        credited.add(record["path"])
+    for path, record in sorted((pack_files or {}).items()):
+        if path not in credited and record.get("license") and record["license"] != license_id:
+            others.append(_credit({**record, "path": path}, record["license"]))
     if others:
         lines += ["", "## Other licenses", ""] + others
 

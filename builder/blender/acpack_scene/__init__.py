@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Kayo Games
-"""Aircraft Pack Scene: prepare, normalize, rig and validate a prepared-aircraft scene (docs/blender-scene.md).
+"""Aircraft Pack Scene: prepare, normalize, rig, validate and export a prepared-aircraft scene
+(docs/blender-scene.md).
 
 The tools are in the 3D viewport's sidebar, tab Aircraft.
 """
@@ -11,7 +12,7 @@ import bmesh
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, PointerProperty,
                        StringProperty)
-from . import checks, layout, normalize, rig
+from . import checks, export, layout, normalize, rig
 
 REPORT_TEXT = "acpack-validation.txt"
 _suspend_preview = False
@@ -266,6 +267,40 @@ class ACPACK_OT_validate(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class ACPACK_OT_export(bpy.types.Operator):
+    """Validate, then write the pack's content (GLBs, textures, sounds, pack-data.json) to a folder, for
+    `python -m acpack pack`"""
+    bl_idname = "acpack.export"
+    bl_label = "Export Pack Content"
+
+    directory: StringProperty(name="Folder", subtype="DIR_PATH",
+                              description="An empty folder, or an earlier export, which is replaced")
+
+    def invoke(self, context, _event):
+        if not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend first: textures and sounds are read beside it")
+            return {"CANCELLED"}
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        if not bpy.data.filepath or not self.directory:
+            self.report({"ERROR"}, "Save the .blend and choose a folder")
+            return {"CANCELLED"}
+        try:
+            data = export.export_content(context, Path(bpy.path.abspath(self.directory)))
+        except export.ExportError as error:
+            if error.findings:
+                text = bpy.data.texts.get(REPORT_TEXT) or bpy.data.texts.new(REPORT_TEXT)
+                text.clear()
+                text.write(checks.report_text(error.findings))
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Exported {data['pack']}: {len(data['glb'])} GLBs, {len(data['rig'])} joints,"
+                              f" liveries {', '.join(data['liveries']) or 'none'}")
+        return {"FINISHED"}
+
+
 class ACPACK_PT_panel(bpy.types.Panel):
     bl_label = "Aircraft Pack"
     bl_space_type = "VIEW_3D"
@@ -274,10 +309,14 @@ class ACPACK_PT_panel(bpy.types.Panel):
 
     def draw(self, context):
         settings = context.scene.acpack
+        scene = context.scene
         col = self.layout.column(align=True)
         col.label(text="Scene")
         col.operator(ACPACK_OT_prepare_scene.bl_idname, icon="OUTLINER_COLLECTION")
         col.operator(ACPACK_OT_normalize.bl_idname, icon="ORIENTATION_GLOBAL")
+        if "pack.id" in scene and "pack.license" in scene:
+            col.prop(scene, '["pack.id"]', text="Pack id")
+            col.prop(scene, '["pack.license"]', text="Pack license")
 
         col = self.layout.column(align=True)
         col.label(text="Rig")
@@ -307,11 +346,12 @@ class ACPACK_PT_panel(bpy.types.Panel):
         col.operator(ACPACK_OT_validate.bl_idname, icon="CHECKMARK")
         if settings.validation:
             col.label(text=settings.validation)
+        col.operator(ACPACK_OT_export.bl_idname, icon="EXPORT")
 
 
 CLASSES = (AcpackChannel, AcpackSettings, ACPACK_OT_prepare_scene, ACPACK_OT_normalize, ACPACK_OT_pick_hinge,
            ACPACK_OT_make_joint, ACPACK_OT_set_map, ACPACK_OT_flip_sign, ACPACK_OT_preview_refresh,
-           ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_PT_panel)
+           ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_OT_export, ACPACK_PT_panel)
 
 
 def register():

@@ -167,7 +167,8 @@ class FlightGearModel:
         self.reader = PropsReader(roots)
         self.rules = rules_from_config(self.config.get("channels", []))
         self.report = {"missing": [], "excluded": [], "unmapped": [], "unknownObjects": [], "ignoredTypes": {},
-                       "undecided": [], "defaulted": set(), "inactive": [], "signFlipped": [], "signErrors": []}
+                       "undecided": [], "defaulted": set(), "inactive": [], "frozen": [], "signFlipped": [],
+                       "signErrors": []}
         self._ac_cache = {}
         self.state = None
         self.root = None
@@ -381,6 +382,12 @@ class FlightGearModel:
                         _wrap(targets, Item(anim_name, "group", named=True, source=relative))
                     return
             joint = self._joint(animation, kind, matrix, tree, targets, relative)
+            if self._frozen(anim_name or f"{targets[0].name}.{kind}", joint):
+                self.report["frozen"].append({"animation": kind, "objects": names, "property": joint["property"],
+                                              "expression": joint["expression"], "file": relative})
+                if anim_name:
+                    _wrap(targets, Item(anim_name, "group", named=True, source=relative))
+                return
             item = Item(anim_name or f"{targets[0].name}.{kind}", "joint", named=bool(anim_name), joint=joint,
                         source=relative, cockpit=targets[0].cockpit)
             if not joint["channel"]:
@@ -393,6 +400,13 @@ class FlightGearModel:
         self.report["ignoredTypes"][kind] = self.report["ignoredTypes"].get(kind, 0) + 1
         if anim_name and targets:
             _wrap(targets, Item(anim_name, "group", named=True, source=relative))
+
+    def _frozen(self, name: str, joint: dict) -> bool:
+        """The import config's `freeze`: animations kept still (the parts stay where they are modelled), matched on
+        the joint's name, its property or any property its expression reads."""
+        patterns = self.config.get("freeze", [])
+        keys = [name, joint["property"].lstrip("/")] + [p.lstrip("/") for p in joint["expression"]]
+        return any(fnmatch.fnmatch(key, pattern) for key in keys if key for pattern in patterns)
 
     def _input(self, animation: Node, tree: Node):
         """The animation's input property path, and every property its <expression> reads."""
@@ -447,7 +461,7 @@ class FlightGearModel:
 
         prop, reads = self._input(animation, tree)
         channel, rule = channel_for(prop, self.rules) if prop else (None, None)
-        low, high, scale = (rule.low, rule.high, rule.scale) if rule else (0.0, 1.0, 1.0)
+        low, high, scale, shift = (rule.low, rule.high, rule.scale, rule.offset) if rule else (0.0, 1.0, 1.0, 0.0)
 
         interpolation = [(e.number("ind"), e.number("dep")) for e in (animation.child("interpolation") or Node(""))
                          .all("entry")]
@@ -459,7 +473,7 @@ class FlightGearModel:
             interpolation, offset = [], 0.0
 
         def value(channel_input: float) -> float:
-            v = channel_input * scale
+            v = channel_input * scale + shift
             if interpolation:
                 out = _table(interpolation, v)
             else:
@@ -472,11 +486,11 @@ class FlightGearModel:
 
         inputs = {low, high}
         if interpolation:
-            inputs.update(ind / scale for ind, _ in interpolation if scale)
-        elif factor:
+            inputs.update((ind - shift) / scale for ind, _ in interpolation if scale)
+        elif factor and scale:
             for limit in (lower, upper):
                 if not math.isnan(limit):
-                    inputs.add((limit - offset) / factor / scale)
+                    inputs.add(((limit - offset) / factor - shift) / scale)
         inputs = sorted(x for x in inputs if low <= x <= high)
         rig_map = [[round(x, 6), round(value(x), 6)] for x in inputs]
 

@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Kayo Games
+"""The pack (formats.md §2): from the content the Blender exporter wrote (blender/export_pack.py) to the CDN folder
+
+    <staging>/aircraft/<packId>/<version>/
+      manifest.json
+      <packId>-pc.zip, <packId>-mobile.zip    pack.json, the GLBs, textures, sounds, rig.bin, flight.bin, COPYING,
+                                              NOTICE.md
+      source.zip                              when the pack's license requires its source: the scene folder
+
+The pack's license is combined from its files' (formats.md §6.4) and must be the license the scene declares.
+ZIPs are written in a fixed order with fixed timestamps, so the same content gives the same bytes.
+"""
+
+import datetime
+import json
+import subprocess
+import zipfile
+from pathlib import Path
+
+from . import FORMAT_VERSION, licenses
+from .binary import flight_bin, rig_bin
+from .hashing import sha256_bytes, sha256_file
+from .notice import render_notice
+
+FLAVORS = ("pc", "mobile")
+ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LICENSE_TEXTS = {"GPL-2.0-only": "COPYING", "GPL-2.0-or-later": "COPYING", "GPL-3.0-only": "COPYING-GPL-3.0",
+                 "GPL-3.0-or-later": "COPYING-GPL-3.0"}
+OWN_TEXT = ("Copyright (C) {years} Kayo Games. All rights reserved.\n\n"
+            "This aircraft pack is part of Simulated Air Crash and may be used only with it.\n")
+SOURCE_SKIP = (".blend1", ".blend2")
+
+
+class PackError(ValueError):
+    pass
+
+
+def version_now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+
+def _zip(path: Path, entries):
+    """entries: (name in the ZIP, bytes or a file Path), written sorted with fixed timestamps."""
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for name, content in sorted(entries, key=lambda e: e[0]):
+            info = zipfile.ZipInfo(name, date_time=ZIP_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            archive.writestr(info, content if isinstance(content, bytes) else Path(content).read_bytes())
+
+
+def _copying(license_id: str, info: dict) -> bytes:
+    if license_id in LICENSE_TEXTS:
+        path = REPO_ROOT / LICENSE_TEXTS[license_id]
+        if not path.is_file():
+            raise PackError(f"{license_id} needs its text at {path.relative_to(REPO_ROOT)}")
+        return path.read_bytes()
+    years = sorted({change["date"][:4] for change in info.get("changes", [])}) or [version_now()[:4]]
+    span = years[0] if years[0] == years[-1] else f"{years[0]}-{years[-1]}"
+    return OWN_TEXT.format(years=span).encode("utf-8")
+
+
+def _builder_commit():
+    try:
+        result = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
+    except OSError:
+        return None
+
+
+EXPORT_SCRIPT = Path(__file__).resolve().parents[1] / "blender" / "export_pack.py"
+
+
+def build_from_blend(blend: Path, blender: str, info: dict, links: dict, staging: Path, version: str = None) -> dict:
+    """Export the scene in Blender (in the background, factory settings), then pack it; the scene's folder is the
+    source archived for a copyleft pack."""
+    import tempfile
+    blend = Path(blend).resolve()
+    with tempfile.TemporaryDirectory() as work:
+        content = Path(work) / "content"
+        result = subprocess.run([blender, "--background", str(blend), "--factory-startup", "--python-exit-code", "1",
+                                 "--python", str(EXPORT_SCRIPT), "--", "--out", str(content)],
+                                capture_output=True, text=True)
+        tail = "\n".join((result.stdout + result.stderr).strip().splitlines()[-30:])
+        if result.returncode != 0 or not (content / "pack-data.json").is_file():
+            raise PackError(f"the export failed:\n{tail}")
+        return build_pack(content, info, links, staging, version, blend.parent)
+
+
+def build_pack(content: Path, info: dict, links: dict, staging: Path, version: str = None,
+               source_dir: Path = None) -> dict:
+    content, staging = Path(content), Path(staging)
+    data = json.loads((content / "pack-data.json").read_text(encoding="utf-8"))
+    if data.get("formatVersion") != FORMAT_VERSION:
+        raise PackError(f"pack-data.json format {data.get('formatVersion')}, this builder writes {FORMAT_VERSION}")
+    pack_id = data["pack"]
+    if info.get("id") != pack_id:
+        raise PackError(f"pack-info.json is for {info.get('id')}, the scene for {pack_id}")
+    links = links or {"upstreams": []}
+
+    # The license: the files the pack takes from upstreams and our own, combined, is what the scene declared.
+    ids = [record.get("license", upstream["license"]) for upstream in links["upstreams"] for record in upstream["files"]]
+    ids += [record["license"] for record in info.get("ownFiles", [])]
+    ids += [record["license"] for record in data["files"].values()]
+    try:
+        license_id = licenses.combine(ids) if any(licenses.GPL_LICENSES & set(ids)) else data["license"]
+    except licenses.LicenseConflict as error:
+        raise PackError(str(error)) from None
+    if license_id != data["license"]:
+        raise PackError(f"the scene declares {data['license']}, but its files make the pack {license_id}")
+    copyleft = licenses.requires_source(license_id)
+    if copyleft and not info.get("source"):
+        raise PackError(f"{license_id} requires pack-info.json's source link")
+    if copyleft and source_dir is None:
+        raise PackError(f"{license_id} requires the source: give the scene folder")
+
+    version = version or version_now()
+    folder = staging / "aircraft" / pack_id / version
+    if folder.exists():
+        raise PackError(f"{folder} exists: a version is never rewritten")
+    folder.mkdir(parents=True)
+
+    notice = render_notice(info, links, license_id, data["files"]).encode("utf-8")
+    common = {"rig.bin": rig_bin(data["rig"]), "flight.bin": flight_bin(data["flight"]),
+              "COPYING": _copying(license_id, info), "NOTICE.md": notice}
+    for path in sorted((content / "common").rglob("*")):
+        if path.is_file():
+            common[path.relative_to(content / "common").as_posix()] = path
+
+    copyright_lines = [f"{name}: the {name} authors" for name in (u["name"] for u in links["upstreams"])]
+    copyright_lines.append("Kayo Games")
+    upstream = links["upstreams"][0] if len(links["upstreams"]) == 1 else None
+    manifest = {"type": "aircraft", "id": pack_id, "version": version, "formatVersion": FORMAT_VERSION,
+                "license": license_id}
+    if copyleft:
+        manifest["source"] = info["source"]
+    manifest["flavors"] = {}
+
+    for flavor in FLAVORS:
+        entries = dict(common)
+        flavor_dir = content / flavor
+        if flavor_dir.is_dir():
+            for path in sorted(flavor_dir.rglob("*")):
+                if path.is_file():
+                    entries[path.relative_to(flavor_dir).as_posix()] = path
+        files = []
+        for name, value in sorted(entries.items()):
+            blob = value if isinstance(value, bytes) else Path(value).read_bytes()
+            record = data["files"].get(name, {})
+            files.append({"path": name, "size": len(blob), "sha256": sha256_bytes(blob),
+                          "license": record.get("license", license_id)})
+        pack_json = {key: value for key, value in manifest.items() if key != "flavors"}
+        pack_json.update({"flavor": flavor, "files": files, "copyright": copyright_lines,
+                          "liveries": data["liveries"], "partGroups": data["partGroups"]})
+        if upstream:
+            pack_json["upstream"] = {"repo": upstream["repo"], "commit": upstream["commit"]}
+        entries["pack.json"] = (json.dumps(pack_json, indent=1) + "\n").encode("utf-8")
+        zip_path = folder / f"{pack_id}-{flavor}.zip"
+        _zip(zip_path, entries.items())
+        manifest["flavors"][flavor] = {"url": zip_path.name, "size": zip_path.stat().st_size,
+                                       "sha256": sha256_file(zip_path)}
+
+    if copyleft:
+        source_dir = Path(source_dir)
+        entries = [(f"{pack_id}/{p.relative_to(source_dir).as_posix()}", p) for p in sorted(source_dir.rglob("*"))
+                   if p.is_file() and p.suffix not in SOURCE_SKIP]
+        readme = [f"# Source of the {pack_id} pack, version {version}", "",
+                  "The prepared Blender scene this pack was exported from, with its textures, sounds and the"
+                  " upstream notices, as formats.md and blender-scene.md describe.", "",
+                  "Rebuild it with the builder of https://github.com/SilaKayo/aircrashsim-packs"
+                  + (f" at commit {_builder_commit()}" if _builder_commit() else "") + ":", "",
+                  f"    blender --background {pack_id}/{pack_id}.blend --python builder/blender/export_pack.py"
+                  " -- --out content",
+                  "    python -m acpack pack --content content --info pack-info.json --links UPSTREAM-LINKS.json"
+                  " --out staging", ""]
+        entries.append((f"{pack_id}/SOURCE.md", "\n".join(readme).encode("utf-8")))
+        entries.append((f"{pack_id}/NOTICE.md", notice))
+        entries.append((f"{pack_id}/pack-info.json", (json.dumps(info, indent=2) + "\n").encode("utf-8")))
+        _zip(folder / "source.zip", entries)
+
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return {"folder": folder, "manifest": manifest}

@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from acpack.flightgear.ac3d import AcError, parse_ac
+from acpack.flightgear.aero import derive_flight, stall_speeds
 from acpack.flightgear.channels import Rule, channel_for
 from acpack.flightgear.jsbsim import Jsbsim
 from acpack.flightgear.layout import build_layout
@@ -345,3 +346,108 @@ class SoundTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _table(var, rows):
+    data = "\n".join(f"{x} {y}" for x, y in rows)
+    return f'<table><independentVar lookup="row">{var}</independentVar><tableData>{data}</tableData></table>'
+
+
+AERO_FDM = f"""<fdm_config name="aeroplane">
+  <metrics>
+    <wingarea unit="FT2">100</wingarea><wingspan unit="FT">30</wingspan><chord unit="FT">4</chord>
+  </metrics>
+  <propulsion><engine file="eng"><thruster file="prop"/></engine></propulsion>
+  <flight_control name="FCS">
+    <channel name="Pitch">
+      <aerosurface_scale name="elevator"><input>fcs/pitch-sum</input>
+        <range><min>-0.28</min><max>0.23</max></range><output>fcs/elevator-pos-rad</output></aerosurface_scale>
+      <aerosurface_scale name="rudder"><input>fcs/yaw-sum</input>
+        <range><min>-16</min><max>16</max></range><output>fcs/rudder-pos-deg</output></aerosurface_scale>
+    </channel>
+    <channel name="Flaps">
+      <kinematic name="flaps"><input>fcs/flap-cmd-norm</input>
+        <traverse><setting><position>0</position><time>0</time></setting>
+          <setting><position>10</position><time>2</time></setting>
+          <setting><position>30</position><time>4</time></setting></traverse>
+        <output>fcs/flap-pos-deg</output></kinematic>
+    </channel>
+  </flight_control>
+  <aerodynamics>
+    <axis name="LIFT">
+      <function name="aero/coefficient/CLalpha"><product><property>aero/qbar-psf</property>
+        <property>metrics/Sw-sqft</property>
+        {_table("aero/alpha-rad", [(-0.2, -1.0), (0, 0.2), (0.25, 1.4), (0.3, 1.0), (0.7, 1.5)])}</product></function>
+      <function name="aero/coefficient/CLflaps"><product><property>aero/qbar-psf</property>
+        <property>metrics/Sw-sqft</property>
+        {_table("fcs/flap-pos-deg", [(0, 0), (10, 0.2), (30, 0.4)])}</product></function>
+    </axis>
+    <axis name="DRAG">
+      <function name="aero/coefficient/CD0"><product><property>aero/qbar-psf</property>
+        <property>metrics/Sw-sqft</property><value>0.03</value></product></function>
+      <function name="aero/coefficient/CDgear"><product><property>aero/qbar-psf</property>
+        <property>metrics/Sw-sqft</property><property>gear/drag-coef[0]</property><value>0.01</value></product></function>
+      <function name="aero/coefficient/CDice"><product><property>aero/qbar-psf</property>
+        <property>metrics/Sw-sqft</property><property>icing/ice-norm</property><value>0.5</value></product></function>
+      <function name="aero/coefficient/CDflaps"><product><property>aero/qbar-psf</property>
+        <property>metrics/Sw-sqft</property>
+        {_table("fcs/flap-pos-deg", [(0, 0), (10, 0.02), (30, 0.06)])}</product></function>
+    </axis>
+    <axis name="PITCH">
+      <function name="aero/coefficient/Cmflaps"><product><property>aero/qbar-psf</property>
+        <property>metrics/Sw-sqft</property><property>metrics/cbarw-ft</property>
+        {_table("fcs/flap-pos-deg", [(0, 0), (10, -0.01), (30, -0.03)])}</product></function>
+    </axis>
+  </aerodynamics>
+</fdm_config>"""
+ENGINE = "<piston_engine name=\"eng\"><maxhp>160</maxhp><maxrpm>2700</maxrpm><idlerpm>600</idlerpm></piston_engine>"
+PROPELLER = f"""<propeller name="prop"><diameter unit="IN">76</diameter>
+  <table name="C_THRUST" type="internal">{_table("propulsion/advance-ratio", [(0, 0.1), (1, 0)])[7:]}
+  <table name="C_POWER" type="internal">{_table("propulsion/advance-ratio", [(0, 0.05), (1, 0)])[7:]}
+</propeller>"""
+
+
+class AeroTest(unittest.TestCase):
+    def test_derive_flight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "Engines").mkdir()
+            (folder / "aeroplane.xml").write_text(AERO_FDM, encoding="utf-8")
+            (folder / "Engines" / "eng.xml").write_text(ENGINE, encoding="utf-8")
+            (folder / "Engines" / "prop.xml").write_text(PROPELLER, encoding="utf-8")
+            reader = Jsbsim(folder, "aeroplane")
+            jsb = reader.read()
+            poh = {"vfeKias": [[10, 110], [30, 85]], "vneKias": 158, "stallCleanKcas": 50}
+            flight = derive_flight(reader, jsb, {"poh": poh}, {"control.rudder.maxDeg": 40.0})
+
+        tables, params = flight["tables"], flight["params"]
+        cl = tables["wing.cl"]
+        alphas = [round(math.degrees(a), 3) for a in (-0.2, 0, 0.25, 0.3, 0.7)]
+        self.assertEqual(cl["axes"][0]["breakpoints"], alphas)
+        self.assertEqual(cl["values"], [-1.0, 0.2, 1.4, 1.0, 1.5])
+        self.assertEqual(tables["wing.cd"]["values"], [0.04] * 5)  # gear drag held at 1, ice at 0
+
+        flaps = tables["flaps"]
+        self.assertEqual(flaps["axes"][0]["breakpoints"], [0.0, 0.33333, 1.0])
+        self.assertEqual(flaps["values"], [0.0, 0.0, 0.0, 0.0, 0.2, 0.02, -0.01, 110.0, 0.4, 0.06, -0.03, 85.0])
+        self.assertEqual(params["flaps.detentsDeg"], [0.0, 10.0, 30.0])
+        self.assertEqual(params["flaps.maxDeg"], 30.0)
+        self.assertEqual(params["flaps.travelPerSecond"], round(1 / 6, 4))
+
+        self.assertEqual(params["control.elevator.maxDeg"], round(math.degrees(0.28), 1))
+        self.assertEqual(params["control.rudder.maxDeg"], 16.0)
+        notes = " ".join(flight["notes"])
+        self.assertIn("control.rudder.maxDeg 16° from the FCS; the animations' largest is 40°", notes)
+        self.assertIn("icing/ice-norm", notes)  # read as 0, listed
+
+        diameter, n_max, p_max = 76 * 0.0254, 2700 / 60, 160 * 745.69987
+        n = math.sqrt(p_max / n_max / (0.05 * 1.225 * diameter ** 5))
+        self.assertAlmostEqual(params["engine.maxThrustN"], round(0.1 * 1.225 * n ** 2 * diameter ** 4, 1))
+        self.assertAlmostEqual(params["engine.idleRpmFraction"], round(600 / 2700, 4))
+        self.assertEqual(params["placard.vneKias"], 158)
+        self.assertEqual(params["poh.stallCleanKcas"], 50)
+
+        # Stall at the first lift peak (1.4), not the deep-stall rise (1.5).
+        speeds = stall_speeds(tables, {"wing.areaM2": 9.290304}, 1000.0)
+        self.assertAlmostEqual(speeds["clean"], math.sqrt(2 * 1000 * 9.80665 / (1.225 * 9.290304 * 1.4)) / 0.514444)
+        self.assertLess(speeds["flaps 1"], speeds["clean"])

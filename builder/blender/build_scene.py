@@ -15,6 +15,7 @@ from pathlib import Path
 import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from acpack_scene.flightdata import AXES_TEXT, default_axes  # noqa: E402
 from acpack_scene.layout import build_objects, ensure_collections, make_material  # noqa: E402
 
 
@@ -30,8 +31,16 @@ def main():
     objects = build_objects(plan["objects"], collections, materials)
 
     bpy.context.view_layer.layer_collection.children["Reference"].hide_viewport = True
-    for name, text in plan["texts"].items():
-        bpy.data.texts.new(name).write(text)
+    scene = bpy.context.scene
+    scene["pack.id"] = plan["pack"]
+    scene["pack.license"] = plan["license"]
+    texts = dict(plan["texts"])
+    texts.setdefault(AXES_TEXT, json.dumps(default_axes(json.loads(texts.get("fm.params.json", "{}"))), indent=2)
+                     + "\n")
+    for name, text in texts.items():
+        block = bpy.data.texts.new(name)
+        block.write(text)
+        block["src.license"] = plan["textLicense"]
     bpy.data.texts.new("upstream.txt").write(f"{plan['upstream']['repo']} at {plan['upstream']['commit']}\n")
 
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_path), relative_remap=True, compress=True)

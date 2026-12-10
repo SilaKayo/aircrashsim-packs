@@ -22,7 +22,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from ..licenses import combine
 from ..upstream import build_upstream_links, write_json
+from .aero import derive_flight, stall_speeds
 from .jsbsim import Jsbsim
 from .layout import build_layout
 from .model import FlightGearModel
@@ -77,7 +79,8 @@ def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_pa
 
     model = FlightGearModel(aircraft_dir, config)
     root = model.load()
-    jsb = Jsbsim(aircraft_dir, model.state.text("sim/aero")).read()
+    jsb_reader = Jsbsim(aircraft_dir, model.state.text("sim/aero"))
+    jsb = jsb_reader.read()
     layout = build_layout(model, jsb, config)
 
     sound_path = model.state.text("sim/sound/path")
@@ -158,17 +161,27 @@ def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_pa
     if links_path is not None:
         write_json(links, Path(links_path))
 
-    builder = PlanBuilder()
-    counts = add_model(builder, root, textures, layout["gearNames"])
+    def license_of(relative):
+        return file_info.get(relative, {}).get("license", upstream["license"])
+
+    texture_licenses = {key: license_of(model.relative(Path(key).resolve())) for key in textures}
+    builder = PlanBuilder(upstream["license"], license_of)
+    counts = add_model(builder, root, textures, layout["gearNames"], texture_licenses)
     add_layout(builder, layout, sounds)
+    pack_license = combine([license_of(path) for path in used])
+    params = params_from(layout, root, jsb)
+    flight = derive_flight(jsb_reader, jsb, config, params)
+    params.update(flight["params"])
     plan = {
         "formatVersion": FORMAT_VERSION,
         "pack": pins["pack"],
         "upstream": {"repo": upstream["repo"], "commit": upstream["commit"]},
+        "license": pack_license,
+        "textLicense": upstream["license"],
         "materials": builder.materials,
         "objects": builder.objects,
-        "texts": {"fm.params.json": json.dumps(params_from(layout, root, jsb), indent=2) + "\n",
-                  "fm.tables.json": "{}\n"},
+        "texts": {"fm.params.json": json.dumps(params, indent=2) + "\n",
+                  "fm.tables.json": json.dumps(flight["tables"], indent=1) + "\n"},
     }
     write_json(plan, out / "scene-plan.json")
 
@@ -176,6 +189,9 @@ def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_pa
         "pack": pins["pack"], "upstream": plan["upstream"], "counts": counts,
         "files": {"pinned": len(used), "textures": len(by_name), "sounds": len(sounds)},
         "layoutNotes": layout["notes"],
+        "flightNotes": flight["notes"],
+        "stallKcas": {k: round(v, 1) for k, v in stall_speeds(flight["tables"], params,
+                                                               layout["centerOfMass"]["massKg"]).items() if v},
         "model": {k: (sorted(v) if isinstance(v, set) else v) for k, v in model.report.items()},
         "sounds": sound_report,
     }

@@ -1,0 +1,35 @@
+{
+  "id": "C172P",
+  "title": "Cessna 172P Skyhawk",
+  "authors": {
+    "c172p": [
+      "David Megginson",
+      "Gilberto Agostinho (gsagostinho)",
+      "Wayne Bragg (wlbragg)",
+      "Juan Vera del Campo (Juanvvc)",
+      "onox",
+      "thevirtualfer",
+      "Daniel Dubreuil (Dany93)",
+      "Jonathan Redpath (legoboyvdlp)",
+      "Jonathan Schellhase (dg-505)",
+      "Tuomas Kuosmanen (tigert)",
+      "Anders Gidenstam (AndersG)",
+      "Waldo Kitty (wkitty42)",
+      "algefaen",
+      "Horacio",
+      "D-ECHO",
+      "Jarl Arntzen (jarlarntzen)",
+      "Benedikt Hallinger (benih)",
+      "Sascha Reißner",
+      "Josh Davidson"
+    ]
+  },
+  "changes": [
+    {
+      "date": "2026-12-10",
+      "change": "Converted the model to glTF with our rig (joints, channels and maps), the JSBSim flight model to our per-surface layout, tables and parameters, and the sound configuration to our sound records"
+    }
+  ],
+  "ownFiles": [],
+  "source": "https://github.com/SilaKayo/aircrashsim-packs/releases"
+}

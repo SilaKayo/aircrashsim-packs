@@ -7,6 +7,7 @@ A record is {name, collection, parent, matrix (4 rows), props, hidden, and mesh 
 acpack/flightgear/plan.py writes them.
 """
 
+import json
 import math
 from pathlib import Path
 
@@ -14,6 +15,11 @@ import bpy
 from mathutils import Matrix, Vector
 
 COLLECTIONS = ("Exterior", "Cockpit", "Physics", "Reference")
+OWN_LICENSE = "LicenseRef-KayoGames"
+# A symmetric section's analytic polar (formats.md §4.1): the starting point for a stabilizer or a fin, as the
+# FlightGear importer's plan.py TAIL_POLAR.
+TAIL_POLAR = {"liftSlopePerDeg": 0.11, "zeroLiftAlphaDeg": 0.0, "stallAlphaDeg": 16.0, "postStallLiftFraction": 0.5,
+              "postStallWidthDeg": 12.0, "profileCd": 0.01, "postStallCd": 1.2, "oswald": 0.8, "cm0": 0.0}
 EXPORTED = ("Exterior", "Cockpit")
 FORWARD = Vector((0.0, -1.0, 0.0))  # the nose points towards -Y
 UP = Vector((0.0, 0.0, 1.0))
@@ -74,6 +80,8 @@ def make_material(record, base: Path):
     if record["image"]:
         image_path = base / record["image"]
         image = bpy.data.images.get(image_path.name) or bpy.data.images.load(str(image_path), check_existing=True)
+        if record.get("imageLicense"):
+            image["src.license"] = record["imageLicense"]
         texture = nodes.new("ShaderNodeTexImage")
         texture.image = image
         texture.location = (-400, 200)
@@ -176,11 +184,13 @@ def stub_records() -> list:
     def surface(name, origin, fin, area, panels):
         wing = name == "Wing"
         matrix = frame(FORWARD, -PORT if fin else UP, origin)
+        props = {"fm.incidenceDeg": 0.0, "fm.dynamicPressureRatio": 1.0 if wing else 0.9,
+                 "fm.downwashRetained": 1.0 if wing else 0.5, "fm.sweepDeg": 0.0, "fm.aspectRatioOverride": 0.0,
+                 "fm.polar": "analytic", "fm.areaM2": area}
+        # Analytic until the scene has its wing's tables (fm.tables.json wing.cl, wing.cd): then fm.polar "wing".
+        props.update({f"fm.polar.{field}": value for field, value in TAIL_POLAR.items()})
         records.append({"name": f"Surface.{name}", "collection": "Physics", "matrix": _rows(matrix),
-                        "props": {"fm.incidenceDeg": 0.0, "fm.dynamicPressureRatio": 1.0 if wing else 0.9,
-                                  "fm.downwashRetained": 1.0 if wing else 0.5, "fm.sweepDeg": 0.0,
-                                  "fm.aspectRatioOverride": 0.0, "fm.polar": "wing" if wing else "", "fm.areaM2": area},
-                        "display": "ARROWS", "size": 0.5})
+                        "props": props, "display": "ARROWS", "size": 0.5})
         for panel, offset, half, modulator in panels:
             m = matrix.copy()
             m.translation = matrix @ Vector(offset)
@@ -201,9 +211,20 @@ def stub_records() -> list:
 
 
 def prepare_scene(scene) -> list:
-    """Collections, units, objects left in the scene's root moved to Exterior, and the Physics stubs that are
-    missing. Returns the names of the stubs created."""
+    """Collections, units, objects left in the scene's root moved to Exterior, the Physics stubs that are
+    missing, and the flight model's text blocks and the pack's license (ours) when not set. Returns the names of the
+    stubs created."""
     collections = ensure_collections(scene)
+    if not scene.get("pack.license"):
+        scene["pack.license"] = OWN_LICENSE
+    for name in ("fm.tables.json", "fm.params.json"):
+        if name not in bpy.data.texts:
+            bpy.data.texts.new(name).write("{}\n")
+    if "fm.axes.json" not in bpy.data.texts:
+        from .flightdata import default_axes
+        bpy.data.texts.new("fm.axes.json").write(json.dumps(default_axes({}), indent=2) + "\n")
+    if not scene.get("pack.id"):
+        scene["pack.id"] = Path(bpy.data.filepath).stem if bpy.data.filepath else "Aircraft"
     for obj in list(scene.collection.objects):
         collections["Exterior"].objects.link(obj)
         scene.collection.objects.unlink(obj)

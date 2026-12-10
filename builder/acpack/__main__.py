@@ -8,6 +8,10 @@
   fg-fetch   --pins PINS.json --into CLONE
   fg-import  --aircraft CLONE --config IMPORT.json --pins PINS.json --out SCENE-FOLDER
              [--links UPSTREAM-LINKS.json] [--blender PATH]
+  pack    --content EXPORTED --info PACK-INFO.json [--links UPSTREAM-LINKS.json] --out STAGING
+          [--version V] [--source SCENE-FOLDER]
+  build   --blend SCENE.blend --blender PATH --info PACK-INFO.json [--links UPSTREAM-LINKS.json] --out STAGING
+          [--version V]
 """
 
 import argparse
@@ -22,6 +26,12 @@ from .upstream import build_upstream_links, write_json
 
 def _load(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _print_pack(result):
+    manifest = result["manifest"]
+    sizes = ", ".join(f"{name} {flavor['size'] / 1e6:.1f} MB" for name, flavor in manifest["flavors"].items())
+    print(f"{manifest['id']} {manifest['version']} ({manifest['license']}): {sizes} -> {result['folder']}")
 
 
 def main(argv=None) -> int:
@@ -56,6 +66,22 @@ def main(argv=None) -> int:
     fg_import.add_argument("--links", help="where to write UPSTREAM-LINKS.json")
     fg_import.add_argument("--blender", help="blender executable; without it only the plan is written")
 
+    pack = commands.add_parser("pack", help="the pack's ZIPs, manifest and source from exported content")
+    pack.add_argument("--content", required=True, help="the folder blender/export_pack.py wrote")
+    pack.add_argument("--info", required=True)
+    pack.add_argument("--links", help="UPSTREAM-LINKS.json, for a pack with an upstream")
+    pack.add_argument("--out", required=True, help="the CDN staging folder")
+    pack.add_argument("--version", help="default: now, UTC (20261210T120000Z)")
+    pack.add_argument("--source", help="the scene folder, archived as source.zip when the license requires it")
+
+    build = commands.add_parser("build", help="export a scene in Blender, then pack it")
+    build.add_argument("--blend", required=True)
+    build.add_argument("--blender", required=True)
+    build.add_argument("--info", required=True)
+    build.add_argument("--links")
+    build.add_argument("--out", required=True)
+    build.add_argument("--version")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "pin":
@@ -74,13 +100,23 @@ def main(argv=None) -> int:
         elif args.command == "fg-fetch":
             from .flightgear.importer import fetch
             print(fetch(_load(args.pins), Path(args.into)))
-        else:
+        elif args.command == "fg-import":
             from .flightgear.importer import run_import
             report = run_import(Path(args.aircraft), _load(args.config), _load(args.pins), Path(args.out),
                                 Path(args.links) if args.links else None, args.blender)
             counts = report["counts"]
             print(f"{counts['meshes']} meshes, {counts['joints']} joints, {counts['reference']} in Reference;"
                   f" {report['files']['pinned']} upstream files pinned; report: import-report.json")
+        elif args.command == "pack":
+            from .pack import build_pack
+            result = build_pack(Path(args.content), _load(args.info), _load(args.links) if args.links else None,
+                                Path(args.out), args.version, Path(args.source) if args.source else None)
+            _print_pack(result)
+        else:
+            from .pack import build_from_blend
+            result = build_from_blend(Path(args.blend), args.blender, _load(args.info),
+                                      _load(args.links) if args.links else None, Path(args.out), args.version)
+            _print_pack(result)
     except (ValueError, OSError) as error:
         print(f"acpack {args.command}: {error}", file=sys.stderr)
         return 1

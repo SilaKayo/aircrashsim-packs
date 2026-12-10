@@ -3,12 +3,14 @@
 """Tests for acpack. Run from builder/: python -m unittest discover -s tests"""
 
 import json
+import struct
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
-from acpack import licenses
+from acpack import binary, licenses, pack
 from acpack.__main__ import main
 from acpack.hashing import git_blob_id, sha256_bytes
 from acpack.notice import pack_license, render_notice
@@ -213,6 +215,168 @@ class CommandLineTest(unittest.TestCase):
                 {"name": "x", "repo": "r", "dir": temp, "license": "GPL-2.0-or-later", "paths": ["*"]}]}),
                 encoding="utf-8")
             self.assertEqual(main(["pin", "--spec", str(spec), "-o", str(Path(temp) / "out.json")]), 1)
+
+
+def _flight():
+    """The smallest flight record pack-data.json can hold."""
+    return {"mass": {"massKg": 1000.0, "inertia": [1300, 1800, 2700], "centerOfMass": [0, 0, 0]},
+            "surfaces": [{"name": "Wing", "origin": [0, 0, 1], "rotation": [0, 0, 0, 1], "incidenceDeg": 1.5,
+                          "dynamicPressureRatio": 1, "downwashRetained": 1, "sweepDeg": 0, "aspectRatioOverride": 0,
+                          "polar": {"tables": "wing"},
+                          "panels": [{"name": "WingL", "origin": [0, -2, 0], "rotation": [0, 0, 0, 1], "chordM": 1.5,
+                                      "spanM": 2.6, "chordFraction": 0.25, "modulator": "surface.flaps",
+                                      "controlAlphaEffectiveness": 0.5, "fullScaleN": 4900}]},
+                         {"name": "Fin", "origin": [-4.7, 0, 0.9], "rotation": [0.7071068, 0, 0, 0.7071068],
+                          "incidenceDeg": 0, "dynamicPressureRatio": 0.9, "downwashRetained": 0.5, "sweepDeg": 0,
+                          "aspectRatioOverride": 0, "panels": [],
+                          "polar": dict(zip(binary.POLAR_FIELDS, (0.11, 0, 16, 0.5, 12, 0.01, 1.2, 0.8, 0)))}],
+            "forces": [{"name": "Thrust", "role": "Thrust", "origin": [2.2, 0, 0], "direction": [1, 0, 0],
+                        "fullScaleN": 2900}],
+            "gear": [{"name": "Nose", "wheelCenter": [1.5, 0, -1], "strutAxis": [0, 0, 1], "tireRadiusM": 0.2,
+                      "travelM": 0.2, "staticSagM": 0.05, "dampingRatio": 0.5, "reboundDampingScale": 1,
+                      "bumpStopEngageFraction": 0.75, "bumpStopStiffnessRatio": 4, "frictionMu": 0.8,
+                      "rollingResistance": 0.02, "corneringStiffnessPerLoad": 8, "steer": 1, "maxSteerDeg": 10,
+                      "brakeChannel": -1, "maxBrakeForceN": 4000}],
+            "strikes": [{"part": "Tail", "shape": "capsule", "origin": [-4, 0, 0], "rotation": [0, 0, 0, 1],
+                         "radiusM": 0.1, "halfHeightM": 0.3}],
+            "lights": [{"name": "Beacon", "kind": "marker", "origin": [-5, 0, 1.5], "direction": [0, 0, 1],
+                        "color": [1, 0, 0], "strength": 1, "blink": "beacon", "cycleSeconds": 1,
+                        "glowScale": 1, "glowSizeM": 0.15}],
+            "eyePoint": {"origin": [0.4, -0.3, 0.6], "direction": [1, 0, 0]},
+            "tables": {"wing.cl": {"axes": [{"name": "alpha", "unit": "deg", "breakpoints": [0, 16]}],
+                                   "columns": ["cl"], "values": [0.25, 1.47]}},
+            "params": {"flaps.detentsDeg": [0, 10, 30], "placard.vneKias": 158, "start.livery": "default"},
+            "axes": {"Pitch": {"instances": 1, "min": -1, "max": 1, "center": True, "deflectionRate": 2,
+                               "deflectionRateGain": 0, "returnRate": 2, "stepSize": 0, "momentary": False}},
+            "sounds": [{"name": "Engine", "source": "engine.wav", "channel": "engine.rpm", "mode": 0, "trigger": 0,
+                        "pitch": [[0, 0.5], [2700, 1.5]], "volume": [[0, 1], [1, 1]], "origin": [2, 0, 0],
+                        "falloffM": 50}]}
+
+
+class BinaryTest(unittest.TestCase):
+    def test_rig_round_trip(self):
+        joints = [{"node": "Elevator.rotate", "mesh": "exterior", "kind": "rotate", "channel": "surface.elevator",
+                   "origin": [-4.5, 0, 0.3], "axis": [0, -1, 0], "map": [[-1, 20], [0, 0], [1, -20]]}]
+        magic, major, minor, chunks = binary.read_container(binary.rig_bin(joints))
+        self.assertEqual((magic, major, minor, list(chunks)), ("ACRG", 1, 0, ["JNTS"]))
+        joint = binary.read_joints(chunks["JNTS"])[0]
+        self.assertEqual(joint["kind"], 0)
+        self.assertEqual(joint["map"], [[-1, 20], [0, 0], [1, -20]])
+        self.assertEqual((joint["node"], joint["mesh"], joint["channel"]),
+                         ("Elevator.rotate", "exterior", "surface.elevator"))
+
+    def test_flight_layout(self):
+        data = binary.flight_bin(_flight())
+        self.assertEqual(data[:4], b"ACFL")
+        _magic, _major, _minor, chunks = binary.read_container(data)
+        self.assertEqual(list(chunks), ["MASS", "SURF", "FRCE", "GEAR", "STRK", "LITE", "EYEP", "TABL", "PARM",
+                                        "AXES", "SNDS"])  # no PROP without a propeller
+        self.assertEqual(len(chunks["MASS"]), 4 + 12 + 12)
+        surf = binary.Reader(chunks["SURF"])
+        self.assertEqual(surf.u32(), 2)
+        self.assertEqual(surf.string(), "Wing")
+        surf.raw("3f4f5f")
+        self.assertEqual((surf.u8(), surf.string()), (0, "wing"))  # a table polar names its tables
+        parm = binary.Reader(chunks["PARM"])
+        self.assertEqual(parm.u32(), 3)
+        self.assertEqual((parm.string(), parm.u8()), ("flaps.detentsDeg", 2))  # sorted by name; a list
+        self.assertEqual(parm.raw("I3f"), (3, 0.0, 10.0, 30.0))
+        self.assertEqual((parm.string(), parm.u8(), parm.f32()), ("placard.vneKias", 0, 158.0))
+        self.assertEqual((parm.string(), parm.u8(), parm.string()), ("start.livery", 1, "default"))
+        self.assertTrue(parm.done())
+
+    def test_refuses_bad_values(self):
+        flight = _flight()
+        flight["params"]["bad"] = {"x": 1}
+        with self.assertRaises(ValueError):
+            binary.flight_bin(flight)
+        with self.assertRaises(ValueError):
+            binary.read_container(binary.rig_bin([]) + b"x")
+
+
+class PackTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.content = self.root / "content"
+        (self.content / "common").mkdir(parents=True)
+        (self.content / "common" / "exterior_lod0.glb").write_bytes(b"glTF")
+        for flavor in pack.FLAVORS:
+            folder = self.content / flavor / "textures" / "default"
+            folder.mkdir(parents=True)
+            (folder / "skin.png").write_bytes(flavor.encode())
+        self.data = {"formatVersion": 1, "pack": "PLANE", "license": "GPL-2.0-or-later", "liveries": ["default"],
+                     "partGroups": [], "glb": ["exterior_lod0.glb"], "rig": [], "flight": _flight(),
+                     "files": {"exterior_lod0.glb": {"license": "GPL-2.0-or-later"},
+                               "textures/default/skin.png": {"license": "GPL-2.0-or-later"},
+                               "sounds/engine.wav": {"license": "CC0-1.0", "author": "Someone"}}}
+        (self.content / "common" / "sounds").mkdir()
+        (self.content / "common" / "sounds" / "engine.wav").write_bytes(b"RIFF")
+        self.links = build_upstream_links(UpstreamRepo(self.root).spec())
+        self.info = {"id": "PLANE", "title": "Test Plane", "source": "https://example.invalid/release",
+                     "changes": [{"date": "2026-12-10", "change": "Converted"}]}
+        self.scene = self.root / "scene"
+        self.scene.mkdir()
+        (self.scene / "PLANE.blend").write_bytes(b"BLENDER")
+        (self.scene / "PLANE.blend1").write_bytes(b"old")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write(self):
+        (self.content / "pack-data.json").write_text(json.dumps(self.data), encoding="utf-8")
+
+    def test_gpl_pack(self):
+        self.write()
+        result = pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", self.scene)
+        manifest = result["manifest"]
+        self.assertEqual(manifest["license"], "GPL-2.0-or-later")
+        self.assertEqual(manifest["source"], self.info["source"])
+        self.assertEqual(sorted(manifest["flavors"]), ["mobile", "pc"])
+        folder = self.root / "staging" / "aircraft" / "PLANE" / "1"
+        self.assertEqual(json.loads((folder / "manifest.json").read_text(encoding="utf-8")), manifest)
+        with zipfile.ZipFile(folder / "PLANE-mobile.zip") as archive:
+            self.assertEqual(archive.read("textures/default/skin.png"), b"mobile")
+            for info in archive.infolist():
+                self.assertEqual(info.date_time, pack.ZIP_TIME)
+            pack_json = json.loads(archive.read("pack.json"))
+            self.assertEqual(pack_json["upstream"]["commit"], self.links["upstreams"][0]["commit"])
+            licenses_by_path = {f["path"]: f["license"] for f in pack_json["files"]}
+            self.assertEqual(licenses_by_path["sounds/engine.wav"], "CC0-1.0")
+            self.assertEqual(licenses_by_path["rig.bin"], "GPL-2.0-or-later")
+            notice = archive.read("NOTICE.md").decode("utf-8")
+            self.assertIn("`sounds/engine.wav`, CC0-1.0, by Someone", notice)
+            self.assertIn("## Upstream", notice)
+            self.assertEqual(archive.read("COPYING"), (pack.REPO_ROOT / "COPYING").read_bytes())
+        with zipfile.ZipFile(folder / "source.zip") as archive:
+            self.assertEqual(sorted(archive.namelist()), ["PLANE/NOTICE.md", "PLANE/PLANE.blend", "PLANE/SOURCE.md",
+                                                          "PLANE/pack-info.json"])
+
+    def test_license_must_match_the_scene(self):
+        self.data["license"] = licenses.OWN_LICENSE  # the upstream is GPL: the pack can't be closed
+        self.write()
+        with self.assertRaisesRegex(pack.PackError, "declares LicenseRef-KayoGames"):
+            pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", self.scene)
+        self.data["license"] = "GPL-2.0-or-later"
+        self.data["files"]["textures/default/skin.png"]["license"] = "GPL-2.0-only"
+        self.write()
+        with self.assertRaisesRegex(pack.PackError, "make the pack GPL-2.0-only"):
+            pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", self.scene)
+
+    def test_copyleft_needs_source(self):
+        self.write()
+        with self.assertRaisesRegex(pack.PackError, "requires the source"):
+            pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1")
+
+    def test_command_line(self):
+        self.write()
+        info, links = self.root / "info.json", self.root / "links.json"
+        info.write_text(json.dumps(self.info), encoding="utf-8")
+        links.write_text(json.dumps(self.links), encoding="utf-8")
+        args = ["pack", "--content", str(self.content), "--info", str(info), "--links", str(links),
+                "--out", str(self.root / "staging"), "--version", "7", "--source", str(self.scene)]
+        self.assertEqual(main(args), 0)
+        self.assertEqual(main(args), 1)  # the version exists
 
 
 if __name__ == "__main__":

@@ -3,7 +3,8 @@
 """FlightGear properties to our rig channels (formats.md §3.4).
 
 Each rule matches a property path (leading slash dropped) and gives the channel, the channel's input range, and
-`scale`, the FlightGear value per unit of our channel. Surface signs are then checked against the geometry
+`scale` and `offset`: the FlightGear value is channel × scale + offset, so a part whose resting FlightGear value isn't
+0 (a circuit breaker, pushed in at 1) can rest at channel 0. Surface signs are then checked against the geometry
 (model.py), so a wrong scale sign here is caught rather than shipped.
 
 Gear channels carry FlightGear's gear index (gear.compression.0); the importer renames them to the leg names of the
@@ -21,6 +22,7 @@ class Rule:
     low: float
     high: float
     scale: float = 1.0
+    offset: float = 0.0
 
     def match(self, prop: str):
         found = re.fullmatch(self.pattern, prop)
@@ -63,7 +65,8 @@ DEFAULT_RULES = (
 
 
 def rules_from_config(config_rules) -> tuple:
-    return tuple(Rule(r["pattern"], r["channel"], r["low"], r["high"], r.get("scale", 1.0)) for r in config_rules)
+    return tuple(Rule(r["pattern"], r["channel"], r["low"], r["high"], r.get("scale", 1.0), r.get("offset", 0.0))
+                 for r in config_rules)
 
 
 def channel_for(prop: str, extra_rules=()):

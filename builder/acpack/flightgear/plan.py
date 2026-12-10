@@ -42,6 +42,11 @@ def _apply(m, p):
 
 UP = (0.0, 0.0, 1.0)
 FORWARD = (0.0, -1.0, 0.0)  # the nose points towards -Y
+
+# A symmetric section's analytic polar (formats.md §4.1), the starting point for a stabilizer or a fin: the 2D lift
+# slope of thin-aerofoil theory, which the flight model reduces for the surface's aspect ratio.
+TAIL_POLAR = {"liftSlopePerDeg": 0.11, "zeroLiftAlphaDeg": 0.0, "stallAlphaDeg": 16.0, "postStallLiftFraction": 0.5,
+              "postStallWidthDeg": 12.0, "profileCd": 0.01, "postStallCd": 1.2, "oswald": 0.8, "cm0": 0.0}
 IDENTITY = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
 
 
@@ -50,7 +55,12 @@ def _r(values, digits=6):
 
 
 class PlanBuilder:
-    def __init__(self):
+    """`license`: the license tagged (src.license) on every object, unless its record says otherwise; `license_of`
+    maps an upstream file (relative path) to its own license."""
+
+    def __init__(self, license="", license_of=None):
+        self.license = license
+        self.license_of = license_of or (lambda _path: license)
         self.objects = []
         self.materials = []
         self._material_keys = {}
@@ -58,18 +68,23 @@ class PlanBuilder:
         self.joint_names = {}  # id(model item) -> its object's name, which unique() may have suffixed
 
     def unique(self, name: str) -> str:
+        """The name, suffixed .1, .2... when taken; names that differ only in case are taken too, as the app's
+        engine looks names up without regard to case."""
         name = (name or "part")[:60]
         candidate, n = name, 1
-        while candidate in self._names:
+        while candidate.lower() in self._names:
             candidate = f"{name[:56]}.{n}"
             n += 1
-        self._names.add(candidate)
+        self._names.add(candidate.lower())
         return candidate
 
     def add(self, name, collection, matrix, props=None, parent=None, mesh=None, display="PLAIN_AXES", size=0.2,
             hidden=False):
+        props = dict(props or {})
+        if self.license:
+            props.setdefault("src.license", self.license)
         record = {"name": self.unique(name), "collection": collection, "parent": parent,
-                  "matrix": [_r(row) for row in matrix], "props": props or {}, "hidden": hidden}
+                  "matrix": [_r(row) for row in matrix], "props": props, "hidden": hidden}
         if mesh is not None:
             record["mesh"] = mesh
         else:
@@ -77,7 +92,7 @@ class PlanBuilder:
         self.objects.append(record)
         return record["name"]
 
-    def material(self, ac_material, texture: str, two_sided: bool) -> int:
+    def material(self, ac_material, texture: str, two_sided: bool, license="") -> int:
         key = (ac_material.name, ac_material.rgb, ac_material.trans, texture, two_sided)
         if key not in self._material_keys:
             stem = texture.rsplit("/", 1)[-1].rsplit(".", 1)[0] if texture else "flat"
@@ -88,17 +103,19 @@ class PlanBuilder:
                 "emission": list(ac_material.emis),
                 "roughness": round(1.0 - min(ac_material.shi, 128.0) / 128.0, 4),
                 "image": texture,
+                "imageLicense": license or self.license,
                 "twoSided": two_sided,
             })
         return self._material_keys[key]
 
 
-def _mesh_record(builder: PlanBuilder, item, textures: dict):
+def _mesh_record(builder: PlanBuilder, item, textures: dict, texture_licenses: dict):
     """Faces of an imported mesh in Blender world coordinates; None if it has no polygon."""
     mesh = item.mesh
     vertices = [_r(fg_to_blender(mat_point(item.matrix, v))) for v in mesh.vertices]
     faces, uvs, materials, smooth = [], [], [], []
     texture = textures.get(str(item.texture_path)) if item.texture_path else None
+    texture_license = texture_licenses.get(str(item.texture_path), "") if item.texture_path else ""
     su, sv = mesh.texrep
     ou, ov = mesh.texoff
     for surface in mesh.surfaces:
@@ -106,7 +123,8 @@ def _mesh_record(builder: PlanBuilder, item, textures: dict):
             continue
         faces.append([index for index, _u, _v in surface.refs])
         uvs.extend([round(u * su + ou, 6), round(v * sv + ov, 6)] for _i, u, v in surface.refs)
-        materials.append(builder.material(item.materials[surface.material], texture, surface.two_sided))
+        materials.append(builder.material(item.materials[surface.material], texture, surface.two_sided,
+                                          texture_license))
         smooth.append(surface.smooth)
     if not faces:
         return None
@@ -114,7 +132,7 @@ def _mesh_record(builder: PlanBuilder, item, textures: dict):
             "creaseDeg": mesh.crease}
 
 
-def add_model(builder: PlanBuilder, root, textures: dict, gear_names: dict) -> dict:
+def add_model(builder: PlanBuilder, root, textures: dict, gear_names: dict, texture_licenses=None) -> dict:
     """The imported parts and joints. Returns {item id: object name} for joints."""
     joint_names = {}
     counts = {"meshes": 0, "reference": 0, "joints": 0}
@@ -144,16 +162,18 @@ def add_model(builder: PlanBuilder, root, textures: dict, gear_names: dict) -> d
             counts["joints"] += 1
             parent_joint = name
         elif item.kind == "mesh":
-            record = _mesh_record(builder, item, textures)
+            record = _mesh_record(builder, item, textures, texture_licenses or {})
             if record is not None:
                 if hidden:
                     builder.add(item.name, "Reference", IDENTITY, {"fg.file": item.source, "fg.hidden": item.reason
-                                                                   or _hidden_reason(item)}, mesh=record,
-                                hidden=True)
+                                                                   or _hidden_reason(item),
+                                                                   "src.license": builder.license_of(item.source)},
+                                mesh=record, hidden=True)
                     counts["reference"] += 1
                 else:
                     builder.add(item.name, "Cockpit" if item.cockpit else "Exterior", IDENTITY,
-                                {"fg.file": item.source}, parent=parent_joint, mesh=record)
+                                {"fg.file": item.source, "src.license": builder.license_of(item.source)},
+                                parent=parent_joint, mesh=record)
                     counts["meshes"] += 1
         for child in item.children:
             visit(child, parent_joint, hidden)
@@ -189,11 +209,12 @@ def add_layout(builder: PlanBuilder, layout: dict, sounds: list):
         # The fin is rolled so +Z points to starboard (-X in Blender): local Y up the span.
         matrix = _blender_matrix(FORWARD, (-1.0, 0.0, 0.0) if surface["fin"] else UP, origin)
         wing = surface["name"] == "Wing"
-        surface_name = builder.add(f"Surface.{surface['name']}", "Physics", matrix, {
-            "fm.incidenceDeg": 0.0, "fm.dynamicPressureRatio": 1.0 if wing else 0.9,
-            "fm.downwashRetained": 1.0 if wing else 0.5, "fm.sweepDeg": 0.0, "fm.aspectRatioOverride": 0.0,
-            "fm.polar": "wing" if wing else "", "fm.areaM2": round(surface.get("areaM2") or 0.0, 4)},
-            display="ARROWS", size=0.5)
+        props = {"fm.incidenceDeg": 0.0, "fm.dynamicPressureRatio": 1.0 if wing else 0.9,
+                 "fm.downwashRetained": 1.0 if wing else 0.5, "fm.sweepDeg": 0.0, "fm.aspectRatioOverride": 0.0,
+                 "fm.polar": "wing" if wing else "analytic", "fm.areaM2": round(surface.get("areaM2") or 0.0, 4)}
+        if not wing:
+            props.update({f"fm.polar.{name}": value for name, value in TAIL_POLAR.items()})
+        surface_name = builder.add(f"Surface.{surface['name']}", "Physics", matrix, props, display="ARROWS", size=0.5)
         for panel in surface["panels"]:
             centre = fg_to_blender(tuple(surface["position"][i] + panel["centre"][i] for i in range(3)))
             panel_matrix = [row[:3] + [centre[i]] if i < 3 else row for i, row in enumerate(matrix)]

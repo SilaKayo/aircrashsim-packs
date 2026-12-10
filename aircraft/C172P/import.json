@@ -5,7 +5,9 @@
     "Models/Human/*",
     "Models/Immat/*",
     "Models/Interior/Panel/c172sp-panel/*",
-    "Models/Interior/Panel/Instruments/garmin196/*"
+    "Models/Interior/Panel/Instruments/garmin196/*",
+    "Models/Interior/Panel/Instruments/gear/*",
+    "Models/Exterior/tiedowns/*"
   ],
   "cockpit": [
     "Models/Interior/*"
@@ -27,7 +29,8 @@
     "*HotSpot*",
     "*Hotspot*",
     "BeaconOff",
-    "BeaconOffX"
+    "BeaconOffX",
+    "c172_flashlight"
   ],
   "massKg": 1088.6,
   "engine": 0,
@@ -84,6 +87,250 @@
     {
       "pattern": "sim/multiplay/generic/float.4.",
       "channel": "cosmetic.rightWindow",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "fdm/jsbsim/velocities/vias-kts",
+      "channel": "telemetry.indicatedAirspeedKts",
+      "low": 0,
+      "high": 200
+    },
+    {
+      "pattern": "instrumentation/vertical-speed-indicator/indicated-speed-fpm-final",
+      "channel": "telemetry.verticalSpeedFpm",
+      "low": -2000,
+      "high": 2000
+    },
+    {
+      "pattern": "instrumentation/magnetic-compass/indicated-heading-deg-final",
+      "channel": "telemetry.headingDeg",
+      "low": 0,
+      "high": 360
+    },
+    {
+      "pattern": "instrumentation/turn-indicator/indicated-turn-rate",
+      "channel": "telemetry.turnRate",
+      "low": -3,
+      "high": 3
+    },
+    {
+      "pattern": "instrumentation/slip-skid-ball/indicated-slip-skid",
+      "channel": "telemetry.slipSkid",
+      "low": -1,
+      "high": 1,
+      "scale": 1.623
+    },
+    {
+      "pattern": "instrumentation/nav\\[(\\d)\\]/filtered-cdiNAV\\d-deflection",
+      "channel": "telemetry.navCdi.\\1",
+      "low": -1,
+      "high": 1,
+      "scale": 10
+    },
+    {
+      "pattern": "instrumentation/nav\\[(\\d)\\]/filtered-gsNAV\\d-deflection",
+      "channel": "telemetry.navGs.\\1",
+      "low": -1,
+      "high": 1
+    },
+    {
+      "pattern": "instrumentation/nav\\[(\\d)\\]/radials/selected-deg",
+      "channel": "telemetry.navObsDeg.\\1",
+      "low": 0,
+      "high": 360
+    },
+    {
+      "pattern": "instrumentation/adf\\[0\\]/indicated-bearing-deg",
+      "channel": "telemetry.adfBearingDeg",
+      "low": 0,
+      "high": 360
+    },
+    {
+      "pattern": "instrumentation/adf\\[0\\]/rotation-deg",
+      "channel": "telemetry.adfCardDeg",
+      "low": 0,
+      "high": 360
+    },
+    {
+      "pattern": "autopilot/settings/heading-bug-deg",
+      "channel": "telemetry.headingBugDeg",
+      "low": 0,
+      "high": 360
+    },
+    {
+      "pattern": "consumables/fuel/tank\\[(\\d)\\]/indicated-level-gal_us",
+      "channel": "telemetry.fuelGal.\\1",
+      "low": 0,
+      "high": 30
+    },
+    {
+      "pattern": "engines/active-engine/indicated-oil-final-temperature-degf",
+      "channel": "telemetry.oilTempF",
+      "low": 0,
+      "high": 300
+    },
+    {
+      "pattern": "engines/active-engine/indicated-oil-pressure-psi",
+      "channel": "telemetry.oilPressurePsi",
+      "low": 0,
+      "high": 120
+    },
+    {
+      "pattern": "engines/active-engine/egt-norm",
+      "channel": "telemetry.egtNorm",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "systems/vacuum/suction-inhg",
+      "channel": "telemetry.suctionInHg",
+      "low": 0,
+      "high": 10
+    },
+    {
+      "pattern": "systems/electrical/amps",
+      "channel": "telemetry.ammeterAmps",
+      "low": -60,
+      "high": 60
+    },
+    {
+      "pattern": "environment/temperature-degc",
+      "channel": "telemetry.outsideAirTempC",
+      "low": -50,
+      "high": 50
+    },
+    {
+      "pattern": "sim/model/c172p/local-time-seconds",
+      "channel": "telemetry.localTimeSeconds",
+      "low": 0,
+      "high": 86400
+    },
+    {
+      "pattern": "sim/model/c172p/cockpit/flaps-lever",
+      "channel": "cockpit.flapLever",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "controls/engines/current-engine/mixture",
+      "channel": "cockpit.mixture",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/model/c172p/cockpit/carb-heat-animation",
+      "channel": "cockpit.carbHeat",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/model/c172p/cockpit/primer-lever-animation",
+      "channel": "cosmetic.primer",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/multiplay/generic/float\\[0\\]",
+      "channel": "cosmetic.doorR",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/multiplay/generic/float\\[1\\]",
+      "channel": "cosmetic.doorL",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/multiplay/generic/float\\[2\\]",
+      "channel": "cosmetic.baggageDoor",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/multiplay/generic/float\\[18\\]",
+      "channel": "cosmetic.oilDoor",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/multiplay/generic/float\\[19\\]",
+      "channel": "cosmetic.glovebox",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/model/open-pfuel-cap",
+      "channel": "cosmetic.fuelCapL",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/model/open-sfuel-cap",
+      "channel": "cosmetic.fuelCapR",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/model/show-dip-stick",
+      "channel": "cosmetic.dipStick",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "controls/climate-control/overhead-vent-front-(left|right)",
+      "channel": "cosmetic.vent.\\1",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "environment/aircraft-effects/cabin-air-set",
+      "channel": "cosmetic.cabinAir",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "environment/aircraft-effects/cabin-heat-set",
+      "channel": "cosmetic.cabinHeat",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "controls/lighting/(beacon|landing-lights|nav-lights|strobe|taxi-light)",
+      "channel": "cosmetic.switch.\\1",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "controls/switches/(master-alt|master-avionics|master-bat|dome-red|dome-white)",
+      "channel": "cosmetic.switch.\\1",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "controls/anti-ice/pitot-heat",
+      "channel": "cosmetic.switch.pitot-heat",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "controls/lighting/dome-white-norm",
+      "channel": "cosmetic.domeDimmer",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "controls/circuit-breakers/(.+)",
+      "channel": "cosmetic.breakerPulled.\\1",
+      "low": 0,
+      "high": 1,
+      "scale": -1,
+      "offset": 1
+    },
+    {
+      "pattern": "engines/engine\\[0\\]/egt-bug-norm",
+      "channel": "cosmetic.egtBug",
       "low": 0,
       "high": 1
     }
@@ -257,5 +504,83 @@
       "name": "GearDamage",
       "channel": "event.gearScrape"
     }
+  },
+  "freeze": [
+    "autopilot/kap140/panel/*",
+    "instrumentation/adf*-btn",
+    "instrumentation/comm*",
+    "instrumentation/nav*/frq-swap-btn",
+    "instrumentation/nav*/ident-audible",
+    "instrumentation/dme*",
+    "instrumentation/transponder/inputs/*",
+    "instrumentation/kma20/*",
+    "instrumentation/heading-indicator/caged-flag",
+    "instrumentation/attitude-indicator/horizon-offset-deg",
+    "instrumentation/magnetic-compass/roll-deg",
+    "instrumentation/magnetic-compass/pitch-deg",
+    "systems/electrical/outputs/turn-coordinator",
+    "environment/aircraft-effects/glass-angle",
+    "sim/current-view/*",
+    "controls/switches/magnetos",
+    "sim/model/c172p/cockpit/parking-lever",
+    "sim/model/c172p/cockpit/yoke-aileron-abs",
+    "BeaconOffX.*"
+  ],
+  "joints": {
+    "LeftWheel.spin": {
+      "channel": "gear.wheelSpeed.MainL",
+      "map": [
+        [
+          0,
+          0
+        ],
+        [
+          50,
+          16022.3
+        ]
+      ]
+    },
+    "RightWheel.spin": {
+      "channel": "gear.wheelSpeed.MainR",
+      "map": [
+        [
+          0,
+          0
+        ],
+        [
+          50,
+          16022.3
+        ]
+      ]
+    },
+    "NoseWheel.spin": {
+      "channel": "gear.wheelSpeed.Nose",
+      "map": [
+        [
+          0,
+          0
+        ],
+        [
+          50,
+          16022.3
+        ]
+      ]
+    }
+  },
+  "poh": {
+    "vneKias": 158,
+    "vfeKias": [
+      [
+        10,
+        110
+      ],
+      [
+        30,
+        85
+      ]
+    ],
+    "stallCleanKcas": 51,
+    "stallFullFlapsKcas": 46,
+    "cruiseThrottle": 0.65
   }
 }

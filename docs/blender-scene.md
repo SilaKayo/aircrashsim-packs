@@ -8,13 +8,20 @@ Every pack is exported from one Blender scene that follows this contract, whatev
 - **Orientation:** the nose points towards −Y, up is +Z. The world origin is the aircraft's reference point (formats.md §1).
 - **Rest pose:** every control surface neutral, flaps up, gear extended and unloaded (the wheels at full extension), doors closed.
 - **Transforms:** applied on meshes (scale 1, no shear). Joints keep their rotation, which defines their axis (§3).
+- **Pack properties** on the scene (Scene Properties ▸ Custom Properties, or the add-on's panel):
+
+| Property | Meaning |
+|---|---|
+| `pack.id` | the pack's id (formats.md §2); Prepare Scene sets the `.blend`'s name |
+| `pack.license` | the license the pack is published under (SPDX id); Prepare Scene sets `LicenseRef-KayoGames`, the FlightGear importer the license its upstream files combine to |
+| `pack.mobileMaxPx` | the mobile flavor's largest texture side, 1024 when absent |
 
 ## 2. Collections
 
 | Collection | Content | Exported to |
 |---|---|---|
 | `Exterior` | the outside of the aircraft, with its joints | `exterior_lod0.glb` |
-| `Exterior.LOD1`, `Exterior.LOD2`… | lower-detail copies, with the same joint names | `exterior_lod1.glb`… |
+| `Exterior.LOD1`, `Exterior.LOD2`… | lower-detail copies, each object named as in `Exterior` with `.LOD<n>` added (`Fuselage.LOD1`, `Elevator.rotate.LOD1`) | `exterior_lod1.glb`…, the suffix removed from node names |
 | `Cockpit` | the 3D cockpit, with its joints | `cockpit.glb` |
 | `Physics` | the flight-model layout (§4); never rendered | `flight.bin` |
 | `Reference` | anything else: source files, blueprints, notes | nothing |
@@ -44,11 +51,11 @@ The layout of our per-surface flight model, placed on the aircraft like the mesh
 | Object | Kind | Placement | Properties |
 |---|---|---|---|
 | `CenterOfMass` | empty | the CG at maximum take-off weight | `fm.massKg`, `fm.inertia` (Ixx, Iyy, Izz) |
-| `Surface.<Name>` | empty | surface frame: local X forward, Y to port (along the span), Z up; the fin rolled so Y points up its span and Z to starboard | `fm.incidenceDeg`, `fm.dynamicPressureRatio`, `fm.downwashRetained`, `fm.sweepDeg`, `fm.aspectRatioOverride`, `fm.polar` |
+| `Surface.<Name>` | empty | surface frame: local X forward, Y to port (along the span), Z up; the fin rolled so Y points up its span and Z to starboard | `fm.incidenceDeg`, `fm.dynamicPressureRatio`, `fm.downwashRetained`, `fm.sweepDeg`, `fm.aspectRatioOverride`, `fm.polar`: the name of a table pair (`wing` for `wing.cl` and `wing.cd`), or `analytic` with `fm.polar.liftSlopePerDeg`, `.zeroLiftAlphaDeg`, `.stallAlphaDeg`, `.postStallLiftFraction`, `.postStallWidthDeg`, `.profileCd`, `.postStallCd`, `.oswald` and `.cm0` |
 | `Panel.<Name>` | cube mesh, child of its surface | the panel's box, in its surface's axes: X along the chord, Y along the span | `fm.chordFraction`, `fm.modulator`, `fm.controlAlphaEffectiveness`, `fm.fullScaleN` |
 | `Force.<Name>` | empty, arrows | its local X is the force direction | `fm.role`, `fm.fullScaleN` |
 | `Gear.<Name>` | sphere empty | the fully extended wheel centre; display size = tyre radius; local Z up the strut | `fm.travelM`, `fm.staticSagM`, `fm.dampingRatio`, `fm.steer`, `fm.maxSteerDeg`, `fm.brakeChannel`, and the other gear fields |
-| `Strike.<Part>` | cube or capsule mesh | fitted to the mesh, not to a data sheet | — |
+| `Strike.<Part>` | cube or capsule mesh | fitted to the mesh, not to a data sheet; the shape is its bounding box (a capsule's radius from its X and Y, its length along local Z) | `fm.shape` (`box`, the default, or `capsule`) |
 | `Light.<Name>` | empty, arrows | the lens; local X is a spot's beam | `fm.kind`, `fm.color`, `fm.strength`, `fm.blink`, `fm.cycleSeconds`, and the marker or spot fields |
 | `PropellerDisc` | circle empty | centred on the hub, display size = propeller radius; Blender draws the circle in the local XZ plane, so local Y is the shaft axis (the scene's own axes for a straight shaft) | `fm.joint` (the spinning joint), `fm.blurRpm`, `fm.radiusM` |
 | `EyePoint` | empty, arrows | the pilot's eye; local X looks forward | — |
@@ -57,7 +64,13 @@ Empties whose local X carries a meaning (joints, forces, lights, the eye point) 
 
 **Sounds** (formats.md §4.4) are `Sound.<Name>` empties at their attach point, with `snd.source` (a file in the `sounds/` folder beside the `.blend`, or `app:<id>`), `snd.channel`, `snd.mode`, `snd.trigger`, `snd.pitch` and `snd.volume` (input, output pair lists) and `snd.falloffM`. Each sound file has a sidecar `<file>.license.json` with its SPDX id, author and source URL, which the exporter copies into `pack.json` and `NOTICE.md`.
 
-Tables and parameters (formats.md §4.2 and §4.3) aren't objects. They live as text blocks in the `.blend`: `fm.tables.json` and `fm.params.json`. Data the builder derives from JSBSim is written there by the importer and then edited by hand.
+Tables, parameters and command axes (formats.md §4.2 and §4.3) aren't objects. They live as JSON text blocks in the `.blend`, which the FlightGear importer fills and a person then edits; Prepare Scene creates them empty, with the command axes at the app's defaults:
+
+- **`fm.tables.json`**: `{"<name>": {"axes": [{"name", "unit", "breakpoints"}], "columns": [...], "values": [...]}}`, one or two axes with increasing breakpoints, and the values with the first axis outermost and the columns innermost.
+- **`fm.params.json`**: `{"<name>": number, string or list of numbers}`. Names starting `poh.` are the handbook's figures the checks compare against (`poh.stallCleanKcas`, `poh.stallFullFlapsKcas`); they aren't exported.
+- **`fm.axes.json`**: `{"Pitch": {"instances", "min", "max", "center", "deflectionRate", "deflectionRateGain", "returnRate", "stepSize", "momentary"}, ...}` for Pitch, Roll, Rudder, Flaps, Throttle and Brake. A field left out takes the app's default.
+
+**Licenses.** Anything taken from elsewhere carries its license as the custom property `src.license` (an SPDX id): objects, images and the `fm.*` text blocks; sounds have theirs in their sidecar. The FlightGear importer tags everything it brings in. Untagged parts are the pack's own, under `pack.license`.
 
 ## 5. Materials and Liveries
 
@@ -81,7 +94,10 @@ The exporter refuses a scene with any error, and the add-on's Validate lists the
 - **Symmetry:** in Physics, each `Panel`, `Gear`, `Light` or `Strike` named …L has its …R mirrored across the YZ plane within 2 cm, the L one on the port side (+X).
 - **UVs:** on the first UV map of every mesh with an image texture, inside 0..1 and without overlap within one texture set (material), measured on a 512 × 512 grid; meshes that name each other in `uv.shareWith` (names separated by spaces or commas) may overlap.
 - **Images:** every image a material uses is a file, not packed, directly in one `textures/<livery>/` folder beside the `.blend` (the default livery), and every other livery folder has the same file names.
-- **Sounds:** every `snd.source` that isn't `app:` exists in `sounds/` with a `.license.json` sidecar naming its license.
+- **Sounds:** every `snd.source` that isn't `app:` exists in `sounds/` as a 16-bit PCM WAV, mono when it is attached to a point (`snd.falloffM` above 0), with a `.license.json` sidecar naming its license.
+- **Flight:** the `fm.*` text blocks parse; every table is well formed; the command axes are known, with `min` below `max`; every surface's polar is complete: its tables exist, or every analytic field is a number.
+- **Handbook** (a warning): the stall speeds the tables give at the centre of mass's `fm.massKg`, sea level, clean and with full flaps, within 5 % of `poh.stallCleanKcas` and `poh.stallFullFlapsKcas` when those are set.
+- **Licenses:** the scene has a `pack.license`. A pack under our own license holds nothing tagged GPL. A GPL pack's tags combine (formats.md §6.4) to exactly its license: a GPL-2.0-only part makes a GPL-2.0-or-later pack GPL-2.0-only, and GPL-2.0-only with GPL-3.0 can't be combined at all.
 
 ## 7. The Add-on
 
@@ -96,7 +112,27 @@ Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
 5. **Set Map** writes the active joint's map from its input range and the outputs at both ends, neutral at 0 when the range spans it; **Flip Sign** negates the outputs.
 6. **Preview** lists a slider per channel the joints use and poses them; a spin joint shows one frame's turn at 30 fps. **Reset Preview** puts the joints back at rest.
 7. **Validate** runs the checks of §6 and writes the findings to the text block `acpack-validation.txt`.
+8. **Export Pack Content** validates, then writes the pack's content to a folder (§8). It refuses a folder that holds anything but an earlier export.
 
-`builder/blender/validate.py` runs the same checks from the command line.
+The panel also shows the scene's **Pack id** and **Pack license** once Prepare Scene has set them. `builder/blender/validate.py` runs the checks from the command line, and `builder/blender/export_pack.py` the export.
 
 A model from another source has no `pins.json`: its files go in `pack-info.json`'s `ownFiles` with their author and license (formats.md §6.3), and its license decides whether the pack is published (formats.md §6.4).
+
+## 8. Export
+
+The export is the scene's half of a pack: what Blender writes. `python -m acpack pack` (builder/README.md) turns it into the pack's ZIPs and manifest.
+
+```
+<folder>/
+  pack-data.json             the rig and flight records in the pack frame, the liveries, the part groups,
+                             every file's license, the validation warnings
+  common/                    exterior_lod0.glb..., cockpit.glb, sounds/
+  pc/textures/<livery>/      every livery at full size
+  mobile/textures/<livery>/  every livery scaled to pack.mobileMaxPx
+```
+
+- **GLBs:** Blender's glTF export of each exported collection with its part groups, hidden parts included, custom properties as `extras` and each image referenced by its file name alone (formats.md §3.1). Every joint must be a node of its GLB.
+- **Rig:** each joint's origin and local X converted to the pack frame (formats.md §1), and its map with rotate and spin outputs negated (right-handed to left-handed).
+- **Flight:** the Physics objects as formats.md §4.1 records, positions and rotations in the pack frame; a panel's relative to its surface, its chord and span from its box. Gear fields a leg doesn't set take the app's defaults. The tables, the parameters (without `poh.*`) and the command axes come from the text blocks.
+- **Liveries:** the default livery (the folder the scene's images are in) first, then every other folder of `textures/`.
+- **Licenses:** the GLBs and the binary files are under `pack.license`; an image tagged `src.license` keeps its tag; a sound has its sidecar's license and credit.

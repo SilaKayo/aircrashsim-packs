@@ -9,12 +9,13 @@ Errors make the exporter refuse the scene; warnings are for a person to look at.
 
 import json
 import math
+import wave
 from pathlib import Path
 
 import bpy
 from mathutils import Matrix, Vector
 
-from . import rig
+from . import flightdata, licenses, rig
 from .layout import exported_collections
 
 UV_GRID = 512  # UV overlap is measured on a grid of this many cells per side
@@ -255,17 +256,21 @@ def check_uvs(objects, out: _Findings):
             out.add("uvs", "error", f"{material}: {where} overlap on {count} of {n * n} UV cells", {a, b})
 
 
-def check_images(objects, blend_dir: Path, out: _Findings):
-    """Every image a material uses is a file in textures/<livery>/, all in one livery (the default), and every
-    other livery folder has the same file names."""
+def _used_images(objects):
     images = {}
     for obj in objects:
         for slot in getattr(obj, "material_slots", []):
             for image in _material_images(slot.material):
                 images[image.name] = image
+    return list(images.values())
+
+
+def check_images(objects, blend_dir: Path, out: _Findings):
+    """Every image a material uses is a file in textures/<livery>/, all in one livery (the default), and every
+    other livery folder has the same file names."""
     textures = blend_dir / "textures"
     liveries, used = set(), set()
-    for image in images.values():
+    for image in _used_images(objects):
         if image.packed_file is not None:
             out.add("images", "error", f"image {image.name} is packed in the .blend: keep it as a file")
             continue
@@ -293,6 +298,20 @@ def check_images(objects, blend_dir: Path, out: _Findings):
                         f"{', '.join(missing[:5])}")
 
 
+def _wav_problem(path: Path, attached: bool):
+    """formats.md §4.4: WAV, 16-bit PCM, mono for a sound attached to a point (snd.falloffM > 0)."""
+    try:
+        with wave.open(str(path), "rb") as wav:
+            width, channels = wav.getsampwidth(), wav.getnchannels()
+    except (wave.Error, EOFError, OSError) as error:
+        return f"is not a PCM WAV ({error})"
+    if width != 2:
+        return f"is {8 * width}-bit: 16-bit PCM needed"
+    if attached and channels != 1:
+        return f"has {channels} channels: a sound attached to a point (snd.falloffM > 0) is mono"
+    return None
+
+
 def check_sounds(physics, blend_dir: Path, out: _Findings):
     for obj in physics:
         if not obj.name.startswith("Sound."):
@@ -307,7 +326,11 @@ def check_sounds(physics, blend_dir: Path, out: _Findings):
         sidecar = path.with_name(path.name + ".license.json")
         if not path.is_file():
             out.add("sounds", "error", f"{obj.name}: sounds/{source} doesn't exist", [obj.name])
-        elif not sidecar.is_file():
+            continue
+        problem = _wav_problem(path, attached=float(obj.get("snd.falloffM", 0.0) or 0.0) > 0.0)
+        if problem:
+            out.add("sounds", "error", f"{obj.name}: sounds/{source} {problem}", [obj.name])
+        if not sidecar.is_file():
             out.add("sounds", "error", f"{obj.name}: sounds/{source} has no license sidecar", [obj.name])
         else:
             try:
@@ -315,6 +338,99 @@ def check_sounds(physics, blend_dir: Path, out: _Findings):
                     raise ValueError
             except ValueError:
                 out.add("sounds", "error", f"{obj.name}: {sidecar.name} has no license", [obj.name])
+
+
+def check_flight(physics, out: _Findings):
+    """The tables and parameters parse and are well formed; every surface's polar is complete; the stall speeds
+    the tables give are near the handbook's (poh.stallCleanKcas, poh.stallFullFlapsKcas)."""
+    tables, params, problems = flightdata.load()
+    for problem in problems:
+        out.add("flight", "error", problem)
+    for name, table in sorted(tables.items()):
+        for problem in flightdata.table_problems(name, table):
+            out.add("flight", "error", problem)
+    for problem in flightdata.axes_problems():
+        out.add("flight", "error", problem)
+    for obj in physics:
+        if not obj.name.startswith("Surface."):
+            continue
+        polar = flightdata.surface_polar(obj)
+        if "tables" in polar:
+            for suffix in ("cl", "cd"):
+                if f"{polar['tables']}.{suffix}" not in tables:
+                    out.add("flight", "error", f"{obj.name}: fm.polar {polar['tables']!r} needs the table"
+                            f" {polar['tables']}.{suffix}", [obj.name])
+        else:
+            missing = [field for field, value in polar.items() if not isinstance(value, (int, float))]
+            if missing:
+                out.add("flight", "error", f"{obj.name}: analytic polar lacks fm.polar.{', fm.polar.'.join(missing)}",
+                        [obj.name])
+    centre = next((o for o in physics if o.name == "CenterOfMass"), None)
+    mass = centre.get("fm.massKg") if centre is not None else None
+    if any(flightdata.table_problems(n, tables[n]) for n in ("wing.cl", "flaps") if n in tables):
+        return
+    for target, position, what in (("poh.stallCleanKcas", 0.0, "clean"), ("poh.stallFullFlapsKcas", 1.0,
+                                                                          "with full flaps")):
+        if target not in params:
+            continue
+        speed = flightdata.stall_kcas(tables, params, mass, position)
+        if speed is None:
+            out.add("poh", "warning", f"no stall speed {what}: wing.cl, wing.areaM2 or the mass is missing")
+        elif abs(speed - params[target]) > flightdata.POH_TOLERANCE * params[target]:
+            out.add("poh", "warning", f"the tables stall at {speed:.1f} KCAS {what}, the handbook at"
+                    f" {params[target]:g} KCAS: tune wing.cl, the flaps' ΔCl or the mass")
+
+
+def _tagged(scene, objects, physics, blend_dir: Path):
+    """(kind, name, license) of everything the scene says came under some license."""
+    out = []
+    for obj in list(objects) + list(physics):
+        if obj.get("src.license"):
+            out.append(("object", obj.name, obj["src.license"]))
+    for image in _used_images(objects):
+        if image.get("src.license"):
+            out.append(("image", image.name, image["src.license"]))
+    for text in bpy.data.texts:
+        if text.name.startswith("fm.") and text.get("src.license"):
+            out.append(("text", text.name, text["src.license"]))
+    for obj in physics:
+        source = obj.get("snd.source", "") if obj.name.startswith("Sound.") else ""
+        sidecar = blend_dir / "sounds" / f"{source}.license.json"
+        if source and not source.startswith("app:") and sidecar.is_file():
+            try:
+                license_id = json.loads(sidecar.read_text(encoding="utf-8")).get("license")
+            except ValueError:
+                license_id = None
+            if license_id:
+                out.append(("sound", source, license_id))
+    return out
+
+
+def check_licenses(scene, objects, physics, blend_dir: Path, out: _Findings):
+    """Nothing of another license slips into the pack: a closed pack holds nothing GPL, and a GPL pack's parts
+    combine to the pack's own license (formats.md §6.4). Untagged parts are the pack's own."""
+    pack = scene.get("pack.license", "")
+    if not pack:
+        out.add("licenses", "error", "the scene has no pack.license (the Aircraft panel's Pack license)")
+        return
+    tagged = _tagged(scene, objects, physics, blend_dir)
+    if not licenses.is_gpl(pack):
+        for kind, name, license_id in tagged:
+            if licenses.is_gpl(license_id):
+                out.add("licenses", "error", f"{kind} {name} is {license_id}: a {pack} pack can't hold GPL work",
+                        [name] if kind == "object" else [])
+        return
+    try:
+        combined = licenses.combine([pack] + [license_id for _k, _n, license_id in tagged])
+    except licenses.LicenseConflict as error:
+        out.add("licenses", "error", f"{error}: " + ", ".join(
+            f"{name} ({license_id})" for _k, name, license_id in tagged if license_id.startswith("GPL-3.0")))
+        return
+    if combined != pack:
+        changers = [f"{name} ({license_id})" for _k, name, license_id in tagged
+                    if licenses.is_gpl(license_id) and license_id != pack]
+        out.add("licenses", "error", f"the pack is {pack}, but what it holds makes it {combined}: "
+                + ", ".join(changers[:10]))
 
 
 def run(scene, blend_dir) -> list:
@@ -326,9 +442,11 @@ def run(scene, blend_dir) -> list:
     joints = check_joints(scene, objects, out)
     check_signs(joints, out)
     check_physics(physics, joints, out)
+    check_flight(physics, out)
     check_uvs(objects, out)
     check_images(objects, blend_dir, out)
     check_sounds(physics, blend_dir, out)
+    check_licenses(scene, objects, physics, blend_dir, out)
     return list(out)
 
 

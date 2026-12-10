@@ -14,6 +14,8 @@ The pack frame's origin is the aircraft's reference point, the same point as the
 
 The pack frame has the same axes as Unreal Engine (left-handed), so a loader in Unreal only scales metres to centimetres. A rotation angle in the pack frame is applied as `FQuat(axis, angle)` in Unreal, and the builder flips the sign of Blender's right-handed angles to match. Every rig in a pack must pass the sign check (§3.3).
 
+An object's **rotation** in the pack frame is the quaternion that turns the pack frame's axes onto the object's own: its x axis is the object's local X converted like a direction, its z axis the object's local Z converted the same way, and its y axis completes them as z × x. A surface whose local X points forward and Z up has the identity rotation; the fin, whose Z points to starboard, has its y axis pointing down.
+
 ## 2. Delivery
 
 On the CDN, each pack version sits in its own immutable folder:
@@ -25,6 +27,8 @@ aircraft/<packId>/<version>/
   <packId>-mobile.zip    mobile textures
   source.zip             published packs only: the source archive of this version
 ```
+
+The ZIPs are written with their entries sorted by path and fixed timestamps (1980-01-01), so the same content always gives the same bytes.
 
 ### 2.1 manifest.json
 
@@ -51,7 +55,7 @@ aircraft/<packId>/<version>/
 ### 2.2 Inside a flavor ZIP
 
 ```
-pack.json              identity, files, licenses, credits, variants
+pack.json              identity, files, licenses, credits, liveries, part groups
 exterior_lod0.glb      exterior, full detail
 exterior_lod1.glb ...  lower LODs, optional
 cockpit.glb            3D cockpit, optional
@@ -59,13 +63,13 @@ textures/<livery>/     one texture set per livery
 sounds/                sound files (§4.4)
 rig.bin                moving parts
 flight.bin             physical layout, tables and parameters
-COPYING                the license text
+COPYING                the license text (for our own closed packs, the copyright and terms of use)
 NOTICE.md              authors, upstream, changes, source link
 ```
 
-`pack.json` repeats the manifest's identity, then lists:
+`pack.json` repeats the manifest's identity (`type`, `id`, `version`, `formatVersion`, `license`, `source`), names its **`flavor`** (`pc` or `mobile`), then lists:
 
-- **`files`**: every file in the ZIP with its `path`, `size`, `sha256` and `license` (an SPDX id);
+- **`files`**: every other file in the ZIP with its `path`, `size`, `sha256` and `license` (an SPDX id);
 - **`copyright`**: the upstream authors, then "Kayo Games" for our changes;
 - **`upstream`**: `{ "repo", "commit" }`, for a converted aircraft;
 - **`liveries`**: the texture sets in `textures/`, the first being the default;
@@ -132,10 +136,30 @@ Channels are the values the app feeds the rig. Each has fixed units:
 | `cockpit.throttle` | 0..1 | throttle lever |
 | `cockpit.flapLever` | 0..1 | flap selector |
 | `cockpit.brake.<n>` | 0..1 | toe brake n |
-| `telemetry.<field>` | the field's units | a flight value, for 3D needles: `airspeedKts`, `indicatedAirspeedKts`, `altitudeFt`, `verticalSpeedFpm`, `pitchDeg`, `rollDeg`, `headingDeg`, `angleOfAttackDeg`, `engineRpm` |
-| `cosmetic.<name>` | 0..1 | doors, windows, anything without simulation; stays at 0 unless a scene sets it |
+| `cockpit.mixture`, `cockpit.carbHeat` | 0..1 | mixture (1 full rich), carburettor heat (1 on) |
+| `telemetry.<field>` | the field's units | a value an instrument shows, for 3D needles (table below) |
+| `cosmetic.<name>` | 0..1 | doors, caps, switches, breakers, anything a scene may set; 0 is the part at rest, and it stays there unless a scene sets it |
 
-A channel name the app doesn't know is read as 0, so packs can carry cosmetic motion ahead of the app.
+Telemetry fields, with an instrument's index as a suffix where an aircraft has several (`navCdi.0`):
+
+| Field | Units |
+|---|---|
+| `airspeedKts`, `indicatedAirspeedKts` | knots |
+| `altitudeFt` | feet |
+| `verticalSpeedFpm` | feet per minute |
+| `pitchDeg`, `rollDeg`, `headingDeg`, `angleOfAttackDeg` | degrees |
+| `headingBugDeg`, `adfBearingDeg`, `adfCardDeg`, `navObsDeg.<n>` | degrees |
+| `turnRate` | standard-rate turns (1 = 3°/s), right positive |
+| `slipSkid` | −1..1, the ball's deflection at the end of its tube, right positive |
+| `navCdi.<n>`, `navGs.<n>` | −1..1, full-scale needle deflection |
+| `engineRpm` | rpm |
+| `oilTempF`, `oilPressurePsi`, `egtNorm` | °F, psi, 0..1 of the gauge |
+| `fuelGal.<tank>` | US gallons |
+| `suctionInHg`, `ammeterAmps` | inches of mercury, amperes |
+| `outsideAirTempC` | °C |
+| `localTimeSeconds` | seconds since local midnight |
+
+A channel name the app doesn't know is read as 0, so packs can carry motion ahead of the app. Cosmetic names are the pack's own (`cosmetic.doorL`, `cosmetic.switch.beacon`, `cosmetic.breakerPulled.master`): 0 must be the state an intact aircraft is in, so a breaker's channel is 1 when pulled.
 
 ## 4. flight.bin
 
@@ -259,25 +283,27 @@ chunks        chunkCount × { id: 4 bytes, size: u32, data: size bytes }
 ```
 
 - **Strings** are a u16 byte length followed by UTF-8, no terminator.
-- **vec3** is three f32; a **rotation** is a quaternion (x, y, z, w) of f32.
-- **Lists** are a u32 count followed by the items.
+- **vec3** is three f32; a **quat** is a rotation (§1) as a quaternion (x, y, z, w) of f32.
+- **Lists** are a u32 count followed by the items. A **map** is a list of pairs of f32 (input, output).
 - A reader skips chunks whose id it doesn't know. A new optional chunk raises `minor`; anything that changes how an existing chunk is read raises `major`.
+
+rig.bin holds one chunk; flight.bin holds its chunks in this order, `PROP` only when the aircraft has a propeller. Each chunk is listed with its fields in the order they are written:
 
 | File | Chunk | Content |
 |---|---|---|
-| rig.bin | `JNTS` | joint records (§3.2) |
-| flight.bin | `MASS` | mass, inertia, centre of mass |
-| | `SURF` | surfaces and their panels |
-| | `FRCE` | force stations |
-| | `GEAR` | gear legs |
-| | `STRK` | strike shapes |
-| | `LITE` | exterior lights |
-| | `PROP` | propeller disc |
-| | `EYEP` | eye point |
-| | `TABL` | tables |
-| | `PARM` | parameters: name, type (0 f32, 1 string, 2 f32 list), value |
-| | `AXES` | command axes |
-| | `SNDS` | sounds (§4.4) |
+| rig.bin | `JNTS` | list of joints: `node` string, `mesh` string, `kind` u8, `channel` string, `origin` vec3, `axis` vec3, `map` |
+| flight.bin | `MASS` | `massKg` f32, `inertia` vec3, `centerOfMass` vec3 |
+| | `SURF` | list of surfaces: `name` string, `origin` vec3, `rotation` quat, `incidenceDeg`, `dynamicPressureRatio`, `downwashRetained`, `sweepDeg`, `aspectRatioOverride` f32; `polar` u8, then for 0 (tables) the table-name prefix as a string (`wing` for `wing.cl` and `wing.cd`), for 1 (analytic) nine f32: `liftSlopePerDeg`, `zeroLiftAlphaDeg`, `stallAlphaDeg`, `postStallLiftFraction`, `postStallWidthDeg`, `profileCd`, `postStallCd`, `oswald`, `cm0`; then the list of panels: `name` string, `origin` vec3 and `rotation` quat relative to the surface, `chordM`, `spanM`, `chordFraction` f32, `modulator` string, `controlAlphaEffectiveness`, `fullScaleN` f32 |
+| | `FRCE` | list of force stations: `name` string, `role` string, `origin` vec3, `direction` vec3, `fullScaleN` f32 |
+| | `GEAR` | list of legs: `name` string, `wheelCenter` vec3, `strutAxis` vec3, ten f32 (`tireRadiusM`, `travelM`, `staticSagM`, `dampingRatio`, `reboundDampingScale`, `bumpStopEngageFraction`, `bumpStopStiffnessRatio`, `frictionMu`, `rollingResistance`, `corneringStiffnessPerLoad`), `steer` u8, `maxSteerDeg` f32, `brakeChannel` i8, `maxBrakeForceN` f32 |
+| | `STRK` | list of strike shapes: `part` string, `shape` u8 (0 box, 1 capsule), `origin` vec3 (the shape's centre), `rotation` quat; a box adds `halfExtents` vec3, a capsule `radiusM` and `halfHeightM` f32 (along its z) |
+| | `LITE` | list of lights: `name` string, `kind` u8 (0 marker, 1 spot), `origin` vec3, `direction` vec3, `color` vec3, `strength` f32, `blink` string, `cycleSeconds` f32; a spot adds `maxIntensity`, `innerConeDeg`, `outerConeDeg`, `attenuationM` f32, a marker `glowScale`, `glowSizeM` f32 |
+| | `PROP` | `joint` string, `radiusM` f32, `blurRpm` f32 |
+| | `EYEP` | `origin` vec3, `direction` vec3 |
+| | `TABL` | list of tables, sorted by name: `name` string; list of axes (`name` string, `unit` string, breakpoints as a list of f32); list of column names (strings); `values` as a list of f32, the first axis outermost and the columns innermost |
+| | `PARM` | list of parameters, sorted by name: `name` string, `type` u8 (0 f32, 1 string, 2 list of f32), the value |
+| | `AXES` | list of command axes: `name` string, `instances` u8, `min`, `max` f32, `center` u8, `deflectionRate`, `deflectionRateGain`, `returnRate`, `stepSize` f32, `momentary` u8 |
+| | `SNDS` | list of sounds: `name` string, `source` string, `channel` string, `mode` u8, `trigger` f32, `pitch` map, `volume` map, `origin` vec3, `falloffM` f32 |
 
 ## 6. Source Manifests and Notices
 
@@ -286,6 +312,7 @@ Each pack has a folder in this repository, next to the builder:
 ```
 aircraft/<packId>/
   pins.json              which upstream files the pack uses (input)
+  import.json            how the FlightGear importer reads the upstream (input, flightgear-import.md §5)
   pack-info.json         title, authors, our changes, our own files (input)
   UPSTREAM-LINKS.json    the pinned upstream files with their hashes (written by the builder)
   NOTICE.md              the pack's notice (written by the builder), also inside each flavor ZIP
@@ -376,13 +403,13 @@ CC0, CC-BY and our own files don't change a GPL pack's license; they keep their 
 
 ### 6.5 NOTICE.md
 
-Generated from pack-info.json and UPSTREAM-LINKS.json, in this order:
+Generated from pack-info.json, UPSTREAM-LINKS.json and the licenses of the files the scene's export wrote, in this order:
 
 1. the title and id, and "An aircraft pack for Simulated Air Crash, published by Kayo Games";
 2. the pack's license (§6.4);
 3. **Upstream**: each upstream's repo, commit and license, and its authors;
-4. **Changes**: "Modifications Copyright (C) <years> Kayo Games", then each change with its date;
-5. **Other licenses**: each upstream file whose license differs from its upstream's, then each of our own files, with license, author, source and note;
+4. **Changes**: "Modifications Copyright (C) <years> Kayo Games", then each change with its date. A pack with no upstream (our own model) has **History** instead: "Copyright (C) <years> Kayo Games", then each change;
+5. **Other licenses**: each upstream file whose license differs from its upstream's, each of our own files, then each exported file (a sound with its own license sidecar) whose license differs from the pack's, with license, author, source and note;
 6. **Source**: the source link, and that the same archive is served as `source.zip`, when the license requires source.
 
 ### 6.6 SERVED.json

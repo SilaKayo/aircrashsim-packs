@@ -7,18 +7,26 @@
 tests/test_blender.py runs this when ACPACK_BLENDER names the Blender executable.
 """
 
+import json
 import math
+import struct
 import sys
 import tempfile
 import unittest
+import wave
+import zipfile
 from pathlib import Path
 
 import bpy
 from mathutils import Matrix, Vector
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "blender"))
+BUILDER = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(BUILDER / "blender"))
+sys.path.insert(0, str(BUILDER))
 import acpack_scene  # noqa: E402
-from acpack_scene import checks, layout, normalize, rig  # noqa: E402
+from acpack_scene import checks, export, layout, licenses, normalize, rig  # noqa: E402
+from acpack import binary, pack  # noqa: E402
+from acpack import licenses as builder_licenses  # noqa: E402
 
 
 def _mesh(name, vertices, faces, collection="Exterior", uvs=None):
@@ -31,6 +39,22 @@ def _mesh(name, vertices, faces, collection="Exterior", uvs=None):
     target = bpy.data.collections.get(collection) if collection else None
     (target or bpy.context.scene.collection).objects.link(obj)
     return obj
+
+
+def _wav(path: Path, channels=1, width=2):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(channels)
+        wav.setsampwidth(width)
+        wav.setframerate(8000)
+        wav.writeframes(b"\0" * (width * channels * 80))
+
+
+def _glb_json(path: Path) -> dict:
+    data = path.read_bytes()
+    assert data[:4] == b"glTF"
+    (size,) = struct.unpack_from("<I", data, 12)
+    return json.loads(data[20:20 + size])
 
 
 def _errors(findings, check=None):
@@ -198,7 +222,13 @@ class TexturesTest(Base):
             (Path(tmp) / "sounds").mkdir()
             (Path(tmp) / "sounds" / "engine.wav").write_bytes(b"RIFF")
             (Path(tmp) / "sounds" / "engine.wav.license.json").write_text('{"license": "CC0-1.0"}')
-            self.assertEqual(_errors(checks.run(self.scene, tmp), "sounds"), [])
+            self.assertIn("not a PCM WAV", _errors(checks.run(self.scene, tmp), "sounds")[0]["message"])
+            _wav(Path(tmp) / "sounds" / "engine.wav", channels=2)
+            self.assertEqual(_errors(checks.run(self.scene, tmp), "sounds"), [])  # 2D: stereo is fine
+            sound["snd.falloffM"] = 30.0
+            self.assertIn("mono", _errors(checks.run(self.scene, tmp), "sounds")[0]["message"])
+            _wav(Path(tmp) / "sounds" / "engine.wav", width=1)
+            self.assertIn("8-bit", _errors(checks.run(self.scene, tmp), "sounds")[0]["message"])
 
 
 class OperatorTest(Base):
@@ -230,6 +260,225 @@ class OperatorTest(Base):
         self.assertEqual([i.channel for i in self.scene.acpack.channels], ["surface.aileronL"])
         bpy.ops.acpack.flip_sign()
         self.assertEqual(list(joint["rig.map"]), [-1.0, 20.0, 0.0, -0.0, 1.0, -20.0])
+
+
+class FlightCheckTest(Base):
+    def test_tables_axes_and_polars(self):
+        self.prepared()
+        self.assertEqual(_errors(checks.run(self.scene, None), "flight"), [])
+        bpy.data.texts["fm.tables.json"].from_string(json.dumps(
+            {"wing.cl": {"axes": [{"name": "alpha", "unit": "deg", "breakpoints": [0, 0]}], "columns": ["cl"],
+                         "values": [0.1, 0.2]}}))
+        self.assertIn("must increase", _errors(checks.run(self.scene, None), "flight")[0]["message"])
+        bpy.data.texts["fm.tables.json"].from_string("{}")
+        bpy.data.objects["Surface.Wing"]["fm.polar"] = "wing"
+        self.assertIn("needs the table wing.cl", " ".join(f["message"] for f in _errors(checks.run(self.scene, None),
+                                                                                          "flight")))
+        bpy.data.objects["Surface.Wing"]["fm.polar"] = "analytic"
+        del bpy.data.objects["Surface.Fin"]["fm.polar.oswald"]
+        self.assertIn("fm.polar.oswald", _errors(checks.run(self.scene, None), "flight")[0]["message"])
+        bpy.data.objects["Surface.Fin"]["fm.polar.oswald"] = 0.8
+        axes = json.loads(bpy.data.texts["fm.axes.json"].as_string())
+        del axes["Pitch"]["returnRate"]  # a missing field takes the default
+        axes["Roll"]["min"] = 2.0
+        bpy.data.texts["fm.axes.json"].from_string(json.dumps(axes))
+        self.assertEqual([f["message"] for f in _errors(checks.run(self.scene, None), "flight")],
+                         ["fm.axes.json: Roll's min must be below its max"])
+
+
+class LicenseTest(Base):
+    def test_copies_agree(self):
+        self.assertEqual(licenses.GPL_LICENSES, builder_licenses.GPL_LICENSES)
+        self.assertEqual(licenses.OWN_LICENSE, builder_licenses.OWN_LICENSE)
+        ids = sorted(licenses.GPL_LICENSES) + ["CC0-1.0", licenses.OWN_LICENSE]
+        for a in ids:
+            for b in ids:
+                try:
+                    expected = builder_licenses.combine([a, b])
+                except builder_licenses.LicenseConflict:
+                    with self.assertRaises(licenses.LicenseConflict):
+                        licenses.combine([a, b])
+                    continue
+                self.assertEqual(licenses.combine([a, b]), expected, (a, b))
+
+    def test_closed_pack_refuses_gpl(self):
+        self.prepared()
+        self.assertEqual(self.scene["pack.license"], licenses.OWN_LICENSE)
+        part = _mesh("Body", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+        self.assertEqual(_errors(checks.run(self.scene, None), "licenses"), [])
+        part["src.license"] = "GPL-2.0-or-later"
+        self.assertIn("can't hold GPL", _errors(checks.run(self.scene, None), "licenses")[0]["message"])
+
+    def test_gpl_combinations(self):
+        self.prepared()
+        self.scene["pack.license"] = "GPL-2.0-or-later"
+        part = _mesh("Body", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+        part["src.license"] = "GPL-2.0-only"
+        self.assertIn("makes it GPL-2.0-only", _errors(checks.run(self.scene, None), "licenses")[0]["message"])
+        self.scene["pack.license"] = "GPL-2.0-only"
+        self.assertEqual(_errors(checks.run(self.scene, None), "licenses"), [])
+        bpy.data.texts["fm.tables.json"]["src.license"] = "GPL-3.0-or-later"
+        self.assertIn("fm.tables.json", _errors(checks.run(self.scene, None), "licenses")[0]["message"])
+        del self.scene["pack.license"]
+        self.assertIn("no pack.license", _errors(checks.run(self.scene, None), "licenses")[0]["message"])
+
+
+class ExportTest(Base):
+    """A minimal aircraft that validates: a textured body, an elevator and a propeller on joints, a strike box and an
+    engine sound; exported, packed, and read back."""
+
+    def aircraft(self, folder: Path):
+        self.prepared()
+        self.scene["pack.id"] = "Tiny"
+        self.scene["pack.mobileMaxPx"] = 2
+        image_path = folder / "textures" / "default" / "skin.png"
+        image_path.parent.mkdir(parents=True)
+        image = bpy.data.images.new("skin.png", 4, 4)
+        image.filepath_raw = str(image_path)
+        image.file_format = "PNG"
+        image.save()
+        material = bpy.data.materials.new("Skin")
+        material.use_nodes = True
+        texture = material.node_tree.nodes.new("ShaderNodeTexImage")
+        texture.image = image
+        material.node_tree.links.new(texture.outputs["Color"],
+                                     material.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+        body = _mesh("Body", [(-0.5, -2, 0), (0.5, -2, 0), (0.5, 3, 0), (-0.5, 3, 0)], [(0, 1, 2, 3)],
+                     uvs=[(0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)])
+        body.data.materials.append(material)
+        self.elevator()
+        blade = _mesh("Blade", [(-0.9, -2.3, -0.05), (0.9, -2.3, -0.05), (0.9, -2.3, 0.05), (-0.9, -2.3, 0.05)],
+                      [(0, 1, 2, 3)])
+        hub = rig.make_joint(bpy.context, [blade], "spin", "engine.propellerRpm", "Propeller.spin",
+                             layout.frame(layout.FORWARD, layout.UP, (0, -2.3, 0)))
+        bpy.data.objects["PropellerDisc"]["fm.joint"] = hub.name
+        for panel in bpy.data.objects:
+            if panel.name.startswith("Panel.") and panel.get("fm.modulator") != "surface.elevator":
+                panel["fm.modulator"] = ""
+        strike = _mesh("Strike.Tail", [(x, y, z) for x in (-0.1, 0.1) for y in (4.0, 4.4) for z in (0.0, 0.2)],
+                       [(0, 1, 3, 2), (4, 6, 7, 5)], collection="Physics")
+        strike["fm.shape"] = "box"
+        sound = bpy.data.objects.new("Sound.Engine", None)
+        bpy.data.collections["Physics"].objects.link(sound)
+        sound.location = (0, -2.0, 0)
+        sound.update_tag()
+        sound["snd.source"] = "engine.wav"
+        sound["snd.channel"] = "engine.rpm"
+        sound["snd.falloffM"] = 50.0
+        sound["snd.pitch"] = [0.0, 0.5, 2700.0, 1.5]
+        _wav(folder / "sounds" / "engine.wav")
+        (folder / "sounds" / "engine.wav.license.json").write_text(
+            json.dumps({"license": "CC0-1.0", "author": "A. Recordist"}))
+        bpy.context.view_layer.update()
+
+    INFO = {"id": "Tiny", "title": "Tiny Test Aircraft", "changes": [{"date": "2026-12-10", "change": "Made"}]}
+
+    def test_export_pack_and_read_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.aircraft(folder)
+            self.assertEqual(_errors(checks.run(self.scene, folder)), [])
+            data = export.export_content(bpy.context, folder / "content", folder)
+            self.assertEqual(data["pack"], "Tiny")
+            self.assertEqual(data["liveries"], ["default"])
+            self.assertEqual(data["files"]["sounds/engine.wav"], {"license": "CC0-1.0", "author": "A. Recordist"})
+
+            nodes = [n["name"] for n in _glb_json(folder / "content" / "common" / "exterior_lod0.glb")["nodes"]]
+            self.assertTrue({"Body", "Elevator", "Elevator.rotate", "Propeller.spin"} <= set(nodes))
+            images = _glb_json(folder / "content" / "common" / "exterior_lod0.glb").get("images", [])
+            self.assertEqual([i.get("uri") for i in images], ["skin.png"])
+
+            rotate = next(j for j in data["rig"] if j["node"] == "Elevator.rotate")
+            self.assertEqual(rotate["axis"], [-0.0, -1.0, 0.0])  # Blender +X (port) is the pack's -y
+            self.assertEqual(rotate["map"], [[-1.0, 20.0], [0.0, -0.0], [1.0, -20.0]])  # right- to left-handed
+            flight = data["flight"]
+            self.assertEqual(flight["propeller"]["joint"], "Propeller.spin")
+            self.assertEqual(flight["strikes"][0]["halfExtents"], [0.1, 0.2, 0.1])
+            self.assertEqual(flight["sounds"][0]["origin"], [2.0, -0.0, 0.0])
+            self.assertEqual(sorted(flight["axes"]), ["Brake", "Flaps", "Pitch", "Roll", "Rudder", "Throttle"])
+
+            result = pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1")
+            out = result["folder"]
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["Tiny-mobile.zip", "Tiny-pc.zip",
+                                                                     "manifest.json"])
+            self.assertEqual(result["manifest"]["license"], licenses.OWN_LICENSE)
+            with zipfile.ZipFile(out / "Tiny-pc.zip") as archive:
+                names = archive.namelist()
+                self.assertEqual(names, sorted(names))
+                self.assertTrue({"pack.json", "rig.bin", "flight.bin", "COPYING", "NOTICE.md", "exterior_lod0.glb",
+                                 "sounds/engine.wav", "textures/default/skin.png"} <= set(names))
+                self.assertIn(b"All rights reserved", archive.read("COPYING"))
+                notice = archive.read("NOTICE.md").decode("utf-8")
+                self.assertIn("`sounds/engine.wav`, CC0-1.0, by A. Recordist", notice)
+                self.assertNotIn("## Upstream", notice)
+                pack_json = json.loads(archive.read("pack.json"))
+                self.assertEqual(pack_json["flavor"], "pc")
+                listed = {f["path"]: f for f in pack_json["files"]}
+                self.assertEqual(listed["sounds/engine.wav"]["license"], "CC0-1.0")
+                self.assertNotIn("pack.json", listed)
+
+                magic, major, _minor, chunks = binary.read_container(archive.read("rig.bin"))
+                self.assertEqual((magic, major), ("ACRG", 1))
+                joints = binary.read_joints(chunks["JNTS"])
+                self.assertEqual({j["node"] for j in joints}, {"Elevator.rotate", "Propeller.spin"})
+                magic, _major, _minor, chunks = binary.read_container(archive.read("flight.bin"))
+                self.assertEqual(magic, "ACFL")
+                self.assertEqual(list(chunks), ["MASS", "SURF", "FRCE", "GEAR", "STRK", "LITE", "PROP", "EYEP",
+                                                "TABL", "PARM", "AXES", "SNDS"])
+                mass = binary.Reader(chunks["MASS"])
+                self.assertAlmostEqual(mass.f32(), 1000.0)
+            with zipfile.ZipFile(out / "Tiny-mobile.zip") as archive:
+                skin = archive.read("textures/default/skin.png")
+                self.assertEqual(struct.unpack(">II", skin[16:24]), (2, 2))  # scaled to pack.mobileMaxPx
+
+            again = pack.build_pack(folder / "content", self.INFO, None, folder / "staging2", "1")
+            self.assertEqual((out / "Tiny-pc.zip").read_bytes(), (again["folder"] / "Tiny-pc.zip").read_bytes())
+            with self.assertRaises(pack.PackError):  # a version is never rewritten
+                pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1")
+
+    def test_gpl_pack_has_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.aircraft(folder)
+            self.scene["pack.license"] = "GPL-2.0-or-later"
+            export.export_content(bpy.context, folder / "content", folder)
+            (folder / "Tiny.blend1").write_bytes(b"old")
+            with self.assertRaises(pack.PackError):  # no source link
+                pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1", folder)
+            info = dict(self.INFO, source="https://example.invalid/source")
+            result = pack.build_pack(folder / "content", info, None, folder / "staging", "2", folder)
+            self.assertEqual(result["manifest"]["source"], info["source"])
+            with zipfile.ZipFile(result["folder"] / "source.zip") as archive:
+                names = set(archive.namelist())
+                self.assertTrue({"Tiny/SOURCE.md", "Tiny/NOTICE.md", "Tiny/pack-info.json",
+                                 "Tiny/textures/default/skin.png", "Tiny/sounds/engine.wav"} <= names)
+                self.assertNotIn("Tiny/Tiny.blend1", names)
+            with zipfile.ZipFile(result["folder"] / "Tiny-pc.zip") as archive:
+                self.assertIn(b"GNU GENERAL PUBLIC LICENSE", archive.read("COPYING"))
+
+    def test_operator_and_folder_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.aircraft(folder)
+            bpy.ops.wm.save_as_mainfile(filepath=str(folder / "Tiny.blend"))
+            self.assertEqual(bpy.ops.acpack.export(directory=str(folder / "out")), {"FINISHED"})
+            self.assertTrue((folder / "out" / "pack-data.json").is_file())
+            self.assertEqual(bpy.ops.acpack.export(directory=str(folder / "out")), {"FINISHED"})  # replaced
+            other = folder / "documents"
+            other.mkdir()
+            (other / "letter.txt").write_text("keep me")
+            with self.assertRaises(RuntimeError):  # the operator reports the refusal as an error
+                bpy.ops.acpack.export(directory=str(other))
+            self.assertTrue((other / "letter.txt").is_file())
+
+    def test_refused_when_invalid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.aircraft(folder)
+            bpy.data.objects["Body"]["src.license"] = "GPL-2.0-or-later"
+            with self.assertRaises(export.ExportError) as caught:
+                export.export_content(bpy.context, folder / "content", folder)
+            self.assertEqual({f["check"] for f in caught.exception.findings}, {"licenses"})
 
 
 if __name__ == "__main__":

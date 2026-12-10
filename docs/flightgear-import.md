@@ -51,7 +51,9 @@ Conditions understand `and`, `or`, `not`, `property`, `equals`, `not-equals`, `l
 
 ### 2.2 Channels
 
-A joint's input property maps to a channel (formats.md §3.4) by the rules in [channels.py](../builder/acpack/flightgear/channels.py), after the config's own `channels` rules. A rule has the property `pattern` (a regular expression over the whole path), the `channel`, the channel's range `low`..`high`, and `scale`, the FlightGear value per channel unit. Gear channels carry FlightGear's gear index until the layout renames them to leg names (`gear.compression.MainL`).
+A joint's input property maps to a channel (formats.md §3.4) by the rules in [channels.py](../builder/acpack/flightgear/channels.py), after the config's own `channels` rules. A rule has the property `pattern` (a regular expression over the whole path; the `channel` may use its groups, `\1`), the `channel`, the channel's range `low`..`high`, and `scale` and `offset`: the FlightGear value is channel × `scale` + `offset`. The offset lets a part rest at channel 0 when FlightGear's resting value isn't 0: a circuit breaker is in at FlightGear's 1, so `cosmetic.breakerPulled.*` has scale −1 and offset 1. Gear channels carry FlightGear's gear index until the layout renames them to leg names (`gear.compression.MainL`).
+
+A joint no rule names, typically one driven by an `<expression>`, takes its channel and map from the config's `joints`, by joint name. An animation the config's `freeze` matches (on the joint's name, its property, or any property its expression reads) is left out, and its parts stay where they are modelled (report: `frozen`): momentary buttons, radio knobs, FlightGear-only effects.
 
 ### 2.3 Sign Check
 
@@ -60,6 +62,12 @@ For every rotating surface joint the importer moves the most-aft vertex to the c
 ### 2.4 Hidden Parts
 
 Hidden parts go to the `Reference` collection with `fg.hidden` saying why: a false condition, every surface fully transparent (FlightGear's click areas), an axis line, or the config's `dropObjects`.
+
+### 2.5 Names and Licenses
+
+Object names are FlightGear's, made unique even ignoring case (a second `base` beside `Base` becomes `base.1`), as the checks require.
+
+Every object, image and text block the importer makes carries `src.license`: a mesh the license of the `.ac` file it came from, an image its texture file's, the text blocks the upstream's. Per-file licenses come from `pins.json`'s `files`; any other file has its upstream's license. The scene's `pack.license` is what all the upstream files used combine to (formats.md §6.4), and `pack.id` is the pack's id.
 
 ## 3. The Layout
 
@@ -73,7 +81,21 @@ The `Physics` collection is pre-placed from JSBSim (structural points minus the 
 - **Lights:** every `<light>`; a spot narrower than 85° stays a spot, the rest become markers; names with strobe or beacon blink.
 - **Surfaces:** the wing at AERORP and the control surfaces' mean height, from the root (the flaps' inboard edge, or `wingRootM`) to the tip, split into inner panels (flaps) and outer panels (ailerons) at the ailerons' inboard edge; the stabilizer and fin from the bounds of their meshes (`surfaceMeshes`) and moving parts, chord = JSBSim area / span.
 
-`fm.params.json` gets the wing area, mean chord, control throws and flap travel read from the joints.
+The wing's `fm.polar` is `wing` (the tables below); the stabilizer and fin get the analytic polar with the flight model's defaults.
+
+### 3.1 Tables and Parameters
+
+[aero.py](../builder/acpack/flightgear/aero.py) evaluates JSBSim's aerodynamics with the aircraft held steady: q̄ 16 psf (the config's `aeroQbarPsf`), gear down and its drag coefficients at 1, out of ground effect, controls neutral, no rates, no damage or ice. Each axis is the sum of its functions; divided by q̄ · S (and the chord for pitch), it is an aircraft-level coefficient. JSBSim's functions, tables (1D, 2D and 3D, clamped at the ends) and named functions are read as JSBSim reads them; a property nothing sets reads as 0 and is listed in the notes.
+
+- **`wing.cl`, `wing.cd`:** LIFT and DRAG against α, flaps up, at every α breakpoint the axes' tables have, in degrees.
+- **`flaps`:** at each flap breakpoint and detent, ΔCl, ΔCd and ΔCm against flaps up at α 0, and Vfe from the config's `poh.vfeKias`; the position is the angle over the largest.
+- **Flaps:** `flaps.maxDeg`, `flaps.detentsDeg` and `flaps.travelPerSecond` from the FCS kinematic that writes `fcs/flap-pos-deg`.
+- **Throws:** `control.<surface>.maxDeg` from the FCS `aerosurface_scale` writing each surface's position (range × gain), not from the animations, which may exaggerate (a rudder cable); a difference from the joints is noted.
+- **Engine:** for a piston engine with a fixed-pitch propeller, the static thrust where the propeller's C_POWER at J = 0 absorbs the engine's power (constant torque below the rated rpm, sea level), from C_THRUST at that rpm; `engine.maxRpm` and `engine.idleRpmFraction`.
+- **Handbook:** the config's `poh` gives `placard.vneKias`, `start.cruiseThrottle`, `start.cruiseSpeedKts`, and `poh.stallCleanKcas`, `poh.stallFullFlapsKcas` for the checks (blender-scene.md §6).
+- `drag.parasiticCd` is 0, as `wing.cd` is the whole aircraft's drag.
+
+`fm.params.json` also gets the wing area, mean chord, and the control throws and flap travel read from the joints where the FDM has none. `fm.axes.json` holds the command axes at the app's defaults, with the flap axis stepped to the detents.
 
 ## 4. Sounds
 
@@ -95,8 +117,9 @@ A sound file that isn't in the upstream (FlightGear also looks in FGData, which 
 | `cockpit` | submodel files whose parts go to `Cockpit` |
 | `cockpitObjects` | object names that go to `Cockpit` |
 | `dropObjects` | object names hidden to `Reference` |
-| `channels` | rules before the built-in ones: `pattern`, `channel`, `low`, `high`, `scale` |
+| `channels` | rules before the built-in ones: `pattern`, `channel`, `low`, `high`, `scale`, `offset` |
 | `joints` | joint name → `channel` and `map`, for joints no rule names |
+| `freeze` | patterns over joint names and property paths: animations left out (§2.2) |
 | `massKg` | the mass to use instead of JSBSim's loading |
 | `engine` | JSBSim engine index for the propeller |
 | `legs` | JSBSim contact name → leg name |
@@ -106,6 +129,8 @@ A sound file that isn't in the upstream (FlightGear also looks in FGData, which 
 | `surfaceMeshes` | `Stabilizer` and `Fin` → their fixed meshes |
 | `lightsExclude` | light names left out |
 | `propellerBlurRpm` | `fm.blurRpm` |
+| `aeroQbarPsf` | the dynamic pressure the aerodynamics are evaluated at (default 16) |
+| `poh` | the handbook's figures: `vneKias`, `vfeKias` (`[upToDeg, kias]` pairs), `stallCleanKcas`, `stallFullFlapsKcas`, `cruiseThrottle`, `cruiseSpeedKts` |
 | `sounds` | FlightGear sound name → `name`, and any of `channel`, `property`, `scale`, `range`, `mode`, `trigger`, `volume`, `pitch`, `position`, `falloffM` |
 
 ## 6. The Import Report
@@ -115,12 +140,15 @@ A sound file that isn't in the upstream (FlightGear also looks in FGData, which 
 | `counts` | meshes placed, meshes in `Reference`, joints |
 | `files` | upstream files pinned, textures, sounds |
 | `layoutNotes` | where each layout number came from |
+| `flightNotes` | how the tables and parameters were derived, and what JSBSim properties read as 0 |
+| `stallKcas` | the stall speeds the tables give at the scene's mass, clean and at each flap row |
 | `model.missing` | includes, models and textures that weren't found |
 | `model.excluded` | submodels left out by `exclude` |
 | `model.unmapped` | joints with no channel: their property or the properties their expression reads |
 | `model.unknownObjects` | object names animations ask for that aren't loaded, mostly parts of excluded submodels |
 | `model.ignoredTypes` | animation types with no joint, counted |
 | `model.undecided`, `model.defaulted`, `model.inactive` | conditions as §2.1 describes |
+| `model.frozen` | animations the config's `freeze` left out |
 | `model.signFlipped`, `model.signErrors` | §2.3 |
 | `model.unusedOverrides` | `joints` entries that matched no joint |
 | `sounds` | sounds skipped, missing in the XML, unmapped, capped or not in the upstream |
