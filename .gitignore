@@ -1,0 +1,8 @@
+# Blender backups
+*.blend1
+*.blend2
+# Python
+__pycache__/
+*.pyc
+# Source archives are release assets, not history
+/dist/
