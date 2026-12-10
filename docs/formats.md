@@ -106,8 +106,8 @@ The rest pose is the glTF pose. A loader applies each joint's motion to its node
 
 The builder checks these against the scene's preview of each channel before writing `rig.bin`:
 
-- positive `surface.aileronL` raises the left aileron's trailing edge;
-- positive `surface.elevator` lowers the elevator's trailing edge;
+- positive `surface.aileronL` raises the left aileron's trailing edge, and positive `surface.aileronR` the right one's: each aileron has its own channel, so a roll command drives them with opposite signs;
+- positive `surface.elevator` raises the elevator's trailing edge (nose up);
 - positive `surface.rudder` moves the rudder's trailing edge to the right;
 - positive `surface.flaps` lowers the flaps;
 - `engine.propellerRpm` turns the propeller clockwise seen from the cockpit, for a right-hand propeller.
@@ -236,7 +236,7 @@ Sounds work like the rig: a channel drives each one through maps. FlightGear's s
 | `name` | string | Engine, StallHorn, Flaps, TrimWheel, DoorLeft… |
 | `source` | string | a file in `sounds/`, or `app:<id>` for a sound the app already has |
 | `channel` | string | the driving channel (§3.4, plus `event.*` below) |
-| `mode` | u8 | 0 loop while the channel is non-zero, 1 one-shot when the channel rises past `trigger` |
+| `mode` | u8 | 0 loop while the channel is non-zero, 1 one-shot when the channel rises past `trigger`, 2 loop while the channel is changing (a flap motor, a trim wheel) |
 | `trigger` | f32 | one-shot threshold |
 | `pitch`, `volume` | table | channel value → pitch multiplier, channel value → gain; linear, clamped |
 | `origin` | vec3 | where the sound is attached, pack frame |

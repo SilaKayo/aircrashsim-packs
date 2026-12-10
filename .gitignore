@@ -6,3 +6,5 @@ __pycache__/
 *.pyc
 # Source archives are release assets, not history
 /dist/
+# Importer working copies: upstream clones and prepared scenes
+/work/

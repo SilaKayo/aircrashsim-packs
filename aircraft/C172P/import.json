@@ -1,0 +1,261 @@
+{
+  "set": "c172p-set.xml",
+  "exclude": [
+    "Models/Effects/*",
+    "Models/Human/*",
+    "Models/Immat/*",
+    "Models/Interior/Panel/c172sp-panel/*",
+    "Models/Interior/Panel/Instruments/garmin196/*"
+  ],
+  "cockpit": [
+    "Models/Interior/*"
+  ],
+  "cockpitObjects": [
+    "interior",
+    "*_interior*",
+    "glas_interior*",
+    "carpethole",
+    "SeatMounts*",
+    "Panel_*",
+    "panel_blocker",
+    "sun_and_view_blocker",
+    "gloveboxdoor",
+    "gloveboxlock"
+  ],
+  "dropObjects": [
+    "hotspots",
+    "*HotSpot*",
+    "*Hotspot*",
+    "BeaconOff",
+    "BeaconOffX"
+  ],
+  "massKg": 1088.6,
+  "engine": 0,
+  "legs": {
+    "NOSE": "Nose",
+    "LEFT_MAIN": "MainL",
+    "RIGHT_MAIN": "MainR"
+  },
+  "contactsExclude": [
+    "*float*",
+    "*Float*",
+    "*SKI*",
+    "*BROKEN*"
+  ],
+  "surfaceMeshes": {
+    "Stabilizer": [
+      "hstab"
+    ],
+    "Fin": [
+      "vstab.001"
+    ]
+  },
+  "lightsExclude": [
+    "leftstrobeD",
+    "rightstrobeD",
+    "c172_flashlight"
+  ],
+  "channels": [
+    {
+      "pattern": "sim/model/c172p/cockpit/yoke-aileron",
+      "channel": "cockpit.yokeRoll",
+      "low": -1,
+      "high": 1
+    },
+    {
+      "pattern": "sim/model/c172p/cockpit/yoke-elevator",
+      "channel": "cockpit.yokePitch",
+      "low": -1,
+      "high": 1,
+      "scale": -1
+    },
+    {
+      "pattern": "sim/model/c172p/cockpit/pedals-rudder",
+      "channel": "cockpit.pedals",
+      "low": -1,
+      "high": 1
+    },
+    {
+      "pattern": "sim/multiplay/generic/float.3.",
+      "channel": "cosmetic.leftWindow",
+      "low": 0,
+      "high": 1
+    },
+    {
+      "pattern": "sim/multiplay/generic/float.4.",
+      "channel": "cosmetic.rightWindow",
+      "low": 0,
+      "high": 1
+    }
+  ],
+  "sounds": {
+    "engine": {
+      "name": "Engine",
+      "channel": "engine.propellerRpm",
+      "volume": [
+        [
+          0,
+          0
+        ],
+        [
+          400,
+          0.7
+        ],
+        [
+          2700,
+          1.0
+        ]
+      ],
+      "position": [
+        -1.5,
+        0.0,
+        0.0
+      ],
+      "falloffM": 300
+    },
+    "engstart": {
+      "name": "EngineStart",
+      "channel": "engine.propellerRpm",
+      "mode": 1,
+      "trigger": 300,
+      "range": [
+        0,
+        3000
+      ]
+    },
+    "stall": {
+      "name": "StallHorn",
+      "channel": "event.stallWarning",
+      "mode": 0,
+      "range": [
+        0,
+        1
+      ],
+      "volume": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "pitch": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    },
+    "flaps": {
+      "name": "Flaps",
+      "channel": "surface.flaps"
+    },
+    "dial-trim-wheel": {
+      "name": "TrimWheel",
+      "channel": "surface.elevatorTrim"
+    },
+    "gear-screech": {
+      "mode": 1,
+      "range": [
+        0,
+        1
+      ],
+      "volume": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "pitch": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "name": "Touchdown",
+      "channel": "event.touchdown"
+    },
+    "pavement-roll": {
+      "name": "Rolling",
+      "channel": "gear.wheelSpeed.MainL",
+      "property": "velocities/groundspeed-kt",
+      "scale": 1.94384,
+      "range": [
+        0,
+        40
+      ]
+    },
+    "crash": {
+      "mode": 1,
+      "range": [
+        0,
+        1
+      ],
+      "volume": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "pitch": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "name": "Crash",
+      "channel": "event.crash"
+    },
+    "damage-gear-left": {
+      "mode": 1,
+      "range": [
+        0,
+        1
+      ],
+      "volume": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "pitch": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "name": "GearDamage",
+      "channel": "event.gearScrape"
+    }
+  }
+}

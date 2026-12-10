@@ -1,6 +1,6 @@
 # Pack builder
 
-`acpack` writes the source manifests and notices of the packs, as [docs/formats.md §6](../docs/formats.md#6-source-manifests-and-notices) specifies. It is plain Python 3.9 or later, with no dependencies, and needs `git` on the path.
+`acpack` imports FlightGear aircraft into prepared Blender scenes, and writes the source manifests and notices of the packs, as [docs/formats.md §6](../docs/formats.md#6-source-manifests-and-notices) specifies. It is plain Python 3.9 or later, with no dependencies, and needs `git` on the path.
 
 Run it from this folder:
 
@@ -16,13 +16,23 @@ python -m acpack served  --root <CDN staging folder> --release <tag> -o ../SERVE
 
 Each command exits with 1 and a message on any error.
 
+## Importing a FlightGear aircraft
+
+```
+python -m acpack fg-fetch  --pins ../aircraft/C172P/pins.json --into ../work/upstream/c172p
+python -m acpack fg-import --aircraft ../work/upstream/c172p --config ../aircraft/C172P/import.json --pins ../aircraft/C172P/pins.json --out ../work/C172P --links ../work/C172P/UPSTREAM-LINKS.json --blender <blender>
+```
+
+- **fg-fetch** clones the upstream at its pinned commit.
+- **fg-import** reads the aircraft's model, JSBSim and sound files and writes the prepared scene, its textures, sounds, report and UPSTREAM-LINKS.json. It needs Blender 4.2 or later for the `.blend`; [blender/build_scene.py](blender/build_scene.py) is the script Blender runs. [docs/flightgear-import.md](../docs/flightgear-import.md) describes what it maps, the import config and the report.
+
 ## Tests
 
 ```
 python -m unittest discover -s tests
 ```
 
-The tests build a throwaway Git repository as the upstream.
+The tests build a throwaway Git repository as the upstream, and a small synthetic FlightGear aircraft.
 
 ## License
 

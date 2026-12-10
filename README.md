@@ -17,8 +17,9 @@ The game itself is a separate program that reads these packs as data. It is not 
 
 - [docs/formats.md](docs/formats.md): every file in a pack, from the CDN manifest to the binary rig and flight-model files.
 - [docs/blender-scene.md](docs/blender-scene.md): the Blender scene every pack is exported from.
+- [docs/flightgear-import.md](docs/flightgear-import.md): how a FlightGear aircraft becomes that scene.
 
-[builder/](builder/README.md) writes each pack's UPSTREAM-LINKS.json and NOTICE.md, and the SERVED.json of each release.
+[builder/](builder/README.md) imports FlightGear aircraft, and writes each pack's UPSTREAM-LINKS.json and NOTICE.md, and the SERVED.json of each release.
 
 ## Licenses
 

@@ -44,13 +44,13 @@ The layout of our per-surface flight model, placed on the aircraft like the mesh
 | Object | Kind | Placement | Properties |
 |---|---|---|---|
 | `CenterOfMass` | empty | the CG at maximum take-off weight | `fm.massKg`, `fm.inertia` (Ixx, Iyy, Izz) |
-| `Surface.<Name>` | empty | surface frame; the fin rolled so +Z points to starboard | `fm.incidenceDeg`, `fm.dynamicPressureRatio`, `fm.downwashRetained`, `fm.sweepDeg`, `fm.aspectRatioOverride`, `fm.polar` |
-| `Panel.<Name>` | cube mesh, child of its surface | the panel's box: X along the chord, Y along the span | `fm.chordFraction`, `fm.modulator`, `fm.controlAlphaEffectiveness`, `fm.fullScaleN` |
+| `Surface.<Name>` | empty | surface frame: local X forward, Y to port (along the span), Z up; the fin rolled so Y points up its span and Z to starboard | `fm.incidenceDeg`, `fm.dynamicPressureRatio`, `fm.downwashRetained`, `fm.sweepDeg`, `fm.aspectRatioOverride`, `fm.polar` |
+| `Panel.<Name>` | cube mesh, child of its surface | the panel's box, in its surface's axes: X along the chord, Y along the span | `fm.chordFraction`, `fm.modulator`, `fm.controlAlphaEffectiveness`, `fm.fullScaleN` |
 | `Force.<Name>` | empty, single arrow | its local X is the force direction | `fm.role`, `fm.fullScaleN` |
 | `Gear.<Name>` | sphere empty | the fully extended wheel centre; display size = tyre radius; local Z up the strut | `fm.travelM`, `fm.staticSagM`, `fm.dampingRatio`, `fm.steer`, `fm.maxSteerDeg`, `fm.brakeChannel`, and the other gear fields |
 | `Strike.<Part>` | cube or capsule mesh | fitted to the mesh, not to a data sheet | — |
 | `Light.<Name>` | empty, single arrow | the lens; local X is a spot's beam | `fm.kind`, `fm.color`, `fm.strength`, `fm.blink`, `fm.cycleSeconds`, and the marker or spot fields |
-| `PropellerDisc` | circle empty | centred on the hub, radius = propeller radius | `fm.joint` (the spinning joint), `fm.blurRpm` |
+| `PropellerDisc` | circle empty | centred on the hub, display size = propeller radius; Blender draws the circle in the local XZ plane, so local Y is the shaft axis (the scene's own axes for a straight shaft) | `fm.joint` (the spinning joint), `fm.blurRpm`, `fm.radiusM` |
 | `EyePoint` | empty, single arrow | the pilot's eye; local X looks forward | — |
 
 **Sounds** (formats.md §4.4) are `Sound.<Name>` empties at their attach point, with `snd.source` (a file in the `sounds/` folder beside the `.blend`, or `app:<id>`), `snd.channel`, `snd.mode`, `snd.trigger`, `snd.pitch` and `snd.volume` (input, output pair lists) and `snd.falloffM`. Each sound file has a sidecar `<file>.license.json` with its SPDX id, author and source URL, which the exporter copies into `pack.json` and `NOTICE.md`.

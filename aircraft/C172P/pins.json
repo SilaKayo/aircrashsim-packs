@@ -1,0 +1,81 @@
+{
+  "pack": "C172P",
+  "upstreams": [
+    {
+      "name": "c172p",
+      "repo": "https://github.com/c172p-team/c172p",
+      "commit": "66ae50bd092ab2487caea3f53fbee7640920cdb9",
+      "license": "GPL-2.0-or-later",
+      "notices": [
+        "LICENSE",
+        "Thanks",
+        "README.md"
+      ],
+      "files": {
+        "Sounds/engine.wav": {
+          "license": "CC0-1.0",
+          "author": "JLWSound",
+          "source": "https://freesound.org/people/JLWSound/sounds/322321/"
+        },
+        "Sounds/engine-idle.wav": {
+          "license": "CC0-1.0",
+          "author": "JLWSound",
+          "source": "https://freesound.org/people/JLWSound/sounds/322321/"
+        },
+        "Sounds/engine-start.wav": {
+          "license": "CC0-1.0",
+          "author": "JLWSound",
+          "source": "https://freesound.org/people/JLWSound/sounds/322321/"
+        },
+        "Sounds/engine-cut.wav": {
+          "license": "CC0-1.0",
+          "author": "JLWSound",
+          "source": "https://freesound.org/people/JLWSound/sounds/322321/"
+        },
+        "Sounds/trim.wav": {
+          "license": "CC0-1.0",
+          "author": "datasoundsample",
+          "source": "http://freesound.org/people/datasoundsample/sounds/41631/"
+        },
+        "Sounds/lever.wav": {
+          "license": "CC0-1.0",
+          "author": "DrMinky",
+          "source": "http://freesound.org/people/DrMinky/sounds/167048/"
+        },
+        "Sounds/repair.wav": {
+          "license": "CC0-1.0",
+          "author": "producerdan",
+          "source": "https://freesound.org/people/producerdan/sounds/266626/"
+        },
+        "Sounds/primer-in.wav": {
+          "license": "CC0-1.0",
+          "author": "coltures",
+          "source": "https://freesound.org/people/coltures/sounds/262325/"
+        },
+        "Sounds/primer-out.wav": {
+          "license": "CC0-1.0",
+          "author": "coltures",
+          "source": "https://freesound.org/people/coltures/sounds/262325/"
+        },
+        "Sounds/stall2.wav": {
+          "license": "LicenseRef-CC-BY",
+          "author": "Morsule",
+          "source": "https://www.youtube.com/watch?v=zTq8Jvoks2U",
+          "licenseNote": "CC-BY, version not stated upstream"
+        },
+        "Sounds/damage.wav": {
+          "license": "LicenseRef-CC-BY",
+          "author": "JoelAudio",
+          "source": "http://freesound.org/people/JoelAudio/sounds/135463/",
+          "licenseNote": "CC-BY, version not stated upstream"
+        },
+        "Sounds/gyro.wav": {
+          "license": "LicenseRef-CC-BY",
+          "author": "algefaen",
+          "source": "https://youtu.be/gg3q002qsyI",
+          "licenseNote": "CC-BY, version not stated upstream"
+        }
+      }
+    }
+  ]
+}
