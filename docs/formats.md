@@ -1,0 +1,280 @@
+# Pack Formats
+
+Format version **1**. This page specifies every file an aircraft pack contains, so that anyone can read, modify and rebuild a pack. How a Blender scene must be prepared before export is in [blender-scene.md](blender-scene.md).
+
+## 1. Frames and Units
+
+| Frame | Axes | Units | Used by |
+|---|---|---|---|
+| **Pack frame** | x forward, y right, z up | metres, degrees | `rig.bin`, `flight.bin` |
+| **Blender scene** | nose towards −Y, up +Z (right-handed) | metres | the prepared scene |
+| **glTF** | glTF's own (+Y up, +Z front) | metres | the `.glb` files, as Blender's exporter writes them |
+
+The pack frame's origin is the aircraft's reference point, the same point as the Blender scene's world origin. For FlightGear aircraft that is the model origin, which FlightGear places at the FDM's visual reference point (VRP). The builder converts Blender coordinates to the pack frame: `x = −y_blender`, `y = −x_blender`, `z = z_blender`.
+
+The pack frame has the same axes as Unreal Engine (left-handed), so a loader in Unreal only scales metres to centimetres. A rotation angle in the pack frame is applied as `FQuat(axis, angle)` in Unreal, and the builder flips the sign of Blender's right-handed angles to match. Every rig in a pack must pass the sign check (§3.3).
+
+## 2. Delivery
+
+On the CDN, each pack version sits in its own immutable folder:
+
+```
+aircraft/<packId>/<version>/
+  manifest.json          what the app fetches first
+  <packId>-pc.zip        PC textures
+  <packId>-mobile.zip    mobile textures
+  source.zip             published packs only: the source archive of this version
+```
+
+### 2.1 manifest.json
+
+```json
+{
+  "type": "aircraft",
+  "id": "C172P",
+  "version": "2026-12-10T12:00:00Z",
+  "formatVersion": 1,
+  "license": "GPL-2.0-or-later",
+  "source": "https://github.com/SilaKayo/aircrashsim-packs/releases/tag/<release>",
+  "flavors": {
+    "pc":     { "url": "C172P-pc.zip",     "size": 123456789, "sha256": "..." },
+    "mobile": { "url": "C172P-mobile.zip", "size": 45678901,  "sha256": "..." }
+  }
+}
+```
+
+- **`version`**: an ISO timestamp, the same convention as the map packs. A new version is a new folder, so files are never overwritten.
+- **`formatVersion`**: the major version of this specification. An app refuses a pack whose major version it doesn't know.
+- **`url`**: relative to the manifest's folder.
+- **`source`**: present when the pack's license requires its source to be published.
+
+### 2.2 Inside a flavor ZIP
+
+```
+pack.json              identity, files, licenses, credits, variants
+exterior_lod0.glb      exterior, full detail
+exterior_lod1.glb ...  lower LODs, optional
+cockpit.glb            3D cockpit, optional
+textures/<livery>/     one texture set per livery
+sounds/                sound files (§4.4)
+rig.bin                moving parts
+flight.bin             physical layout, tables and parameters
+COPYING                the license text
+NOTICE.md              authors, upstream, changes, source link
+```
+
+`pack.json` repeats the manifest's identity, then lists:
+
+- **`files`**: every file in the ZIP with its `path`, `size`, `sha256` and `license` (an SPDX id);
+- **`copyright`**: the upstream authors, then "Kayo Games" for our changes;
+- **`upstream`**: `{ "repo", "commit" }`, for a converted aircraft;
+- **`liveries`**: the texture sets in `textures/`, the first being the default;
+- **`partGroups`**: the names of the visible-part groups (§4.2).
+
+Variants (a livery, a material override, a set of visible part groups) are declared on the app side and refer to these names.
+
+## 3. Meshes and Rig
+
+### 3.1 GLB files
+
+Each `.glb` is Blender's glTF 2.0 export of one collection (blender-scene.md):
+
+- **Node names are part names.** The rig and the layout refer to nodes by name, and names are unique across all the GLBs of a pack.
+- **Textures are external.** Materials reference images by a relative URI that the loader resolves against the current livery's folder `textures/<livery>/`. A livery is a complete set of the same file names.
+- **Materials are glTF metallic-roughness:** base colour (+ alpha), normal, and an ORM image (occlusion R, roughness G, metallic B). Images are PNG in format version 1.
+- **Custom properties** come through as glTF `extras`. The loader doesn't need them: everything it acts on is in `rig.bin` and `flight.bin`.
+
+### 3.2 rig.bin
+
+The rig makes parts move. **One node, one motion:** a part that both slides and turns (a Fowler flap) is a chain of joint nodes, each with a single motion. Every motion is about or along its joint's local **x axis**, through the joint's origin.
+
+Each joint record:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `node` | string | joint node name in its GLB |
+| `mesh` | string | the GLB file it belongs to: `exterior` or `cockpit` |
+| `kind` | u8 | 0 rotate (degrees), 1 translate (metres), 2 spin (degrees per second per input unit) |
+| `channel` | string | the input channel (§3.4) |
+| `origin` | vec3 | joint origin, pack frame, at rest |
+| `axis` | vec3 | unit motion axis, pack frame, at rest |
+| `map` | table | input → output pairs, linear between them, clamped at the ends |
+
+The rest pose is the glTF pose. A loader applies each joint's motion to its node's rest transform, then lets the children follow.
+
+### 3.3 Sign check
+
+The builder checks these against the scene's preview of each channel before writing `rig.bin`:
+
+- positive `surface.aileronL` raises the left aileron's trailing edge;
+- positive `surface.elevator` lowers the elevator's trailing edge;
+- positive `surface.rudder` moves the rudder's trailing edge to the right;
+- positive `surface.flaps` lowers the flaps;
+- `engine.propellerRpm` turns the propeller clockwise seen from the cockpit, for a right-hand propeller.
+
+### 3.4 Channels
+
+Channels are the values the app feeds the rig. Each has fixed units:
+
+| Channel | Units | Value |
+|---|---|---|
+| `surface.aileronL`, `surface.aileronR` | −1..1 | aileron command after the flight model's limits |
+| `surface.elevator` | −1..1 | elevator command, nose-up positive |
+| `surface.rudder` | −1..1 | rudder command, nose-right positive |
+| `surface.flaps` | 0..1 | flap position |
+| `surface.elevatorTrim` | −1..1 | trim position |
+| `engine.propellerRpm` | rpm | shaft rpm (the loader caps the visible spin) |
+| `gear.steerDeg` | degrees | nose-wheel steering angle |
+| `gear.compression.<leg>` | 0..1 | strut compression of the named gear leg |
+| `gear.wheelSpeed.<leg>` | m/s | rolling speed of the named wheel |
+| `cockpit.yokePitch`, `cockpit.yokeRoll` | −1..1 | pilot command |
+| `cockpit.pedals` | −1..1 | rudder pedal command |
+| `cockpit.throttle` | 0..1 | throttle lever |
+| `cockpit.flapLever` | 0..1 | flap selector |
+| `cockpit.brake.<n>` | 0..1 | toe brake n |
+| `telemetry.<field>` | the field's units | a flight value, for 3D needles: `airspeedKts`, `indicatedAirspeedKts`, `altitudeFt`, `verticalSpeedFpm`, `pitchDeg`, `rollDeg`, `headingDeg`, `angleOfAttackDeg`, `engineRpm` |
+| `cosmetic.<name>` | 0..1 | doors, windows, anything without simulation; stays at 0 unless a scene sets it |
+
+A channel name the app doesn't know is read as 0, so packs can carry cosmetic motion ahead of the app.
+
+## 4. flight.bin
+
+The physical layout and the numbers our per-surface flight model needs. Positions and directions are in the pack frame.
+
+### 4.1 Layout
+
+**Mass**
+
+| Field | Type | Units |
+|---|---|---|
+| `massKg` | f32 | kg, maximum take-off weight |
+| `inertia` | vec3 | kg·m², Ixx Iyy Izz at that mass |
+| `centerOfMass` | vec3 | m |
+
+**Aerofoil surfaces**, each with its panels:
+
+| Surface field | Type | Meaning |
+|---|---|---|
+| `name` | string | Wing, Stabilizer, Fin… |
+| `transform` | origin, rotation | surface frame (the fin is rolled so its lift points to starboard) |
+| `incidenceDeg` | f32 | rigging incidence |
+| `dynamicPressureRatio` | f32 | fraction of q̄ reaching the surface |
+| `downwashRetained` | f32 | 1 − dε/dα |
+| `sweepDeg`, `aspectRatioOverride` | f32 | 0 = derived from the panels |
+| `polar` | string or params | a table pair from §4.2 (aircraft-level) or analytic parameters: lift slope per degree, zero-lift α, stall α, post-stall lift fraction and width, profile drag, post-stall drag, Oswald efficiency, zero-lift pitching moment |
+
+| Panel field | Type | Meaning |
+|---|---|---|
+| `name` | string | WingInnerL… |
+| `transform` | origin, rotation | relative to its surface; carries dihedral and twist |
+| `chordM`, `spanM` | f32 | panel size; area = chord × span |
+| `chordFraction` | f32 | force station position from the leading edge |
+| `modulator` | string | the `surface.*` channel whose deflection shifts this panel's α, or empty |
+| `controlAlphaEffectiveness` | f32 | α shift per degree of deflection |
+| `fullScaleN` | f32 | force-arrow anchor |
+
+**Force stations**: `name`, `role` (Weight, Drag, Thrust), `origin`, `direction`, `fullScaleN`. The Weight station sits on the centre of mass.
+
+**Gear legs**:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Nose, MainL, MainR… (also the `gear.*.<leg>` channel suffix) |
+| `wheelCenter` | vec3 | fully extended wheel centre |
+| `strutAxis` | vec3 | unit, up the strut |
+| `tireRadiusM`, `travelM`, `staticSagM` | f32 | |
+| `dampingRatio`, `reboundDampingScale` | f32 | |
+| `bumpStopEngageFraction`, `bumpStopStiffnessRatio` | f32 | |
+| `frictionMu`, `rollingResistance`, `corneringStiffnessPerLoad` | f32 | |
+| `steer` | u8 | 0 locked, 1 steered, 2 free castor |
+| `maxSteerDeg` | f32 | |
+| `brakeChannel` | i8 | −1 none |
+| `maxBrakeForceN` | f32 | |
+
+**Strike shapes**: `part` (WingTipL, WingTipR, Fin, Tail, Propeller, CockpitTop), `shape` (box or capsule), `transform`, and box half-extents or capsule radius and half-height.
+
+**Exterior lights**: `name`, `kind` (marker or spot), `origin`, `direction`, `color`, `strength`, `blink` (a blink-curve name, or empty for steady), `cycleSeconds`; markers add `glowScale` and `glowSizeM`; spots add `maxIntensity`, `innerConeDeg`, `outerConeDeg` and `attenuationM`.
+
+**Propeller disc**: the joint node it spins with, its radius, and the rpm at which the blur disc replaces the blades.
+
+**Eye point**: the pilot's eye position and forward direction, for the seat camera.
+
+### 4.2 Tables
+
+Named tables, each 1D or 2D, with breakpoints and values as f32 and the units of each axis stated:
+
+| Table | Axes | Values |
+|---|---|---|
+| `wing.cl` | α (deg) | aircraft-level lift coefficient, clean |
+| `wing.cd` | α (deg) | aircraft-level drag coefficient, clean, induced included |
+| `flaps` | flap position (0..1) | rows of ΔCl, ΔCd, ΔCm and Vfe (KIAS) |
+
+The wing tables are whole-aircraft coefficients referenced to the wing area: the flight model applies them without any aspect-ratio reduction or added induced drag.
+
+### 4.3 Parameters
+
+Named scalars and strings, so a new parameter is a new name, not a new format version:
+
+| Group | Names |
+|---|---|
+| control | `control.aileron.maxDeg`, `control.elevator.maxDeg`, `control.rudder.maxDeg`, `control.<surface>.aeroScale`, `control.feelReferenceKias`, `control.aileron.attachedLimitDeg`, `control.aileron.separatedEffectiveness` |
+| flaps | `flaps.maxDeg`, `flaps.detentsDeg` (list), `flaps.travelPerSecond`, `flaps.blowbackMarginKts` |
+| engine | `engine.maxThrustN`, `engine.maxRpm`, `engine.idleRpmFraction`, `engine.spoolRate`, `engine.idlePropDragScale`, `engine.idlePropDragReferencePa` |
+| drag | `drag.parasiticCd`, `drag.sideslipCrossflow`, `drag.alphaCrossflow`, `drag.rampPa` |
+| placards | `placard.vneKias`, `stall.warningClFraction` |
+| start | `start.cruiseThrottle`, `start.cruiseSpeedKts` |
+| wing | `wing.areaM2`, `wing.meanChordM` |
+
+Plus one **command axis** record per control (Pitch, Roll, Rudder, Flaps, Throttle, Brake): `instances`, `min`, `max`, `center`, `deflectionRate`, `deflectionRateGain`, `returnRate`, `stepSize`, `momentary`.
+
+### 4.4 Sounds
+
+Sounds work like the rig: a channel drives each one through maps. FlightGear's sound XML has the same shape (a property scaling pitch and volume), so the importer converts it directly.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Engine, StallHorn, Flaps, TrimWheel, DoorLeft… |
+| `source` | string | a file in `sounds/`, or `app:<id>` for a sound the app already has |
+| `channel` | string | the driving channel (§3.4, plus `event.*` below) |
+| `mode` | u8 | 0 loop while the channel is non-zero, 1 one-shot when the channel rises past `trigger` |
+| `trigger` | f32 | one-shot threshold |
+| `pitch`, `volume` | table | channel value → pitch multiplier, channel value → gain; linear, clamped |
+| `origin` | vec3 | where the sound is attached, pack frame |
+| `falloffM` | f32 | distance at which it fades out; 0 = 2D (heard only in the aircraft) |
+
+Event channels, 0 or 1, for sounds with no rig motion: `event.stallWarning`, `event.touchdown`, `event.gearScrape`, `event.crash`, `event.brake`.
+
+Sound files are WAV (PCM, 16-bit), mono for anything attached to a point. Each has its own `license` in `pack.json`: a pack can mix GPL, CC0 and CC-BY sounds with our own, and CC-BY files are credited in `NOTICE.md`.
+
+## 5. Binary Container
+
+`rig.bin` and `flight.bin` share one container, little-endian:
+
+```
+magic         4 bytes   "ACRG" (rig) or "ACFL" (flight)
+major         u16       format version (1)
+minor         u16       additions a reader may ignore
+chunkCount    u32
+chunks        chunkCount × { id: 4 bytes, size: u32, data: size bytes }
+```
+
+- **Strings** are a u16 byte length followed by UTF-8, no terminator.
+- **vec3** is three f32; a **rotation** is a quaternion (x, y, z, w) of f32.
+- **Lists** are a u32 count followed by the items.
+- A reader skips chunks whose id it doesn't know. A new optional chunk raises `minor`; anything that changes how an existing chunk is read raises `major`.
+
+| File | Chunk | Content |
+|---|---|---|
+| rig.bin | `JNTS` | joint records (§3.2) |
+| flight.bin | `MASS` | mass, inertia, centre of mass |
+| | `SURF` | surfaces and their panels |
+| | `FRCE` | force stations |
+| | `GEAR` | gear legs |
+| | `STRK` | strike shapes |
+| | `LITE` | exterior lights |
+| | `PROP` | propeller disc |
+| | `EYEP` | eye point |
+| | `TABL` | tables |
+| | `PARM` | parameters: name, type (0 f32, 1 string, 2 f32 list), value |
+| | `AXES` | command axes |
+| | `SNDS` | sounds (§4.4) |

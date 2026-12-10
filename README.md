@@ -13,9 +13,14 @@ There is one release per set of packs served. Each release attaches the source a
 
 The game itself is a separate program that reads these packs as data. It is not covered by this repository's licenses.
 
+## Formats
+
+- [docs/formats.md](docs/formats.md): every file in a pack, from the CDN manifest to the binary rig and flight-model files.
+- [docs/blender-scene.md](docs/blender-scene.md): the Blender scene every pack is exported from.
+
 ## Licenses
 
-Each pack keeps the license of the aircraft it comes from, recorded in its manifest and in its folder's NOTICE file. GPL-2.0 and GPL-3.0 content never share a pack. The pack builder is Kayo Games' own code, licensed under the GPL, version 2 or (at your option) any later version.
+Each pack keeps the license of the aircraft it comes from, and each file in it is listed with its own license in the pack's `pack.json` and NOTICE file: a pack can hold CC0 or CC-BY sounds next to a GPL model. GPL-2.0 and GPL-3.0 content never share a pack. The pack builder is Kayo Games' own code, licensed under the GPL, version 2 or (at your option) any later version.
 
 - [COPYING](COPYING): GNU General Public License, version 2
 
