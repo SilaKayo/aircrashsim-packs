@@ -78,6 +78,28 @@ Tables, parameters and command axes (formats.md §4.2 and §4.3) aren't objects.
 - **Non-overlapping UVs** on the first UV map of every textured mesh, because Substance Painter bakes and paints through it. A second UV map is allowed, for example for a lightmap.
 - **Image names** are the file names in `textures/<livery>/`. The default livery's set is in the scene. Each other livery is a Painter layer group exported as a full set of the same file names.
 
+### 5.1 Substance Painter
+
+Every material is a Painter texture set, so a material's name becomes its textures' file names: letters, digits, `_`, `.` and `-` only. The round trip goes through the `painter/` folder beside the `.blend`:
+
+```
+painter/
+  <id>_low.fbx               Exterior and Cockpit (not the LOD copies), part groups and hidden parts included,
+                             triangulated; each mesh named <name>_low
+  <id>_high.fbx              the meshes of the Bake.High collection, each named <low mesh name>_high, when it has any
+  <id>.painter.json          the files, the texture sets, the liveries, the normal format (OpenGL)
+  aircraft-pack-export.json  the export preset
+  <id>.spp                   the Painter project, made from <id>_low.fbx with OpenGL normals
+textures/<livery>/
+  <Material>_BaseColor.png   sRGB, opacity in alpha
+  <Material>_Normal.png      tangent space, OpenGL (Y up)
+  <Material>_ORM.png         occlusion R, roughness G, metallic B
+```
+
+- **Bake.High** is a collection anywhere in the scene, usually under `Reference`, holding high-poly meshes to bake from. The `_low` and `_high` suffixes are Painter's bake match by mesh name; they exist only in the FBX files, the scene's own names are unchanged.
+- **Liveries** are the scene property `painter.liveries` (names separated by spaces or commas; `default` when unset). The first is the default livery. Each other one is a root layer group of that name in every texture set: Painter exports one livery at a time into `textures/<livery>/` with the other liveries' groups hidden.
+- **Load Painter Textures** wires every material of the exported meshes, LOD copies included, to its files in `textures/<livery>/`: Base Color from `_BaseColor` (its alpha linked only when the image has transparency, the material then blended), Normal through a Normal Map node on the mesh's first UV map, Roughness and Metallic from `_ORM` through Separate Color, and the occlusion into a `glTF Material Output` group, where Blender's glTF exporter reads it. The rest of the node tree goes; the Principled BSDF keeps its other values (emission, IOR). A material without its `_BaseColor` file is left as it was. Folders of `textures/` that aren't liveries (`upstream`, the FlightGear textures) are reported, since the export would ship them as liveries.
+
 ## 6. Checks
 
 The exporter refuses a scene with any error, and the add-on's Validate lists the same findings ([checks.py](../builder/blender/acpack_scene/checks.py)). Warnings are for a person to look at.
@@ -113,6 +135,8 @@ Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
 6. **Preview** lists a slider per channel the joints use and poses them; a spin joint shows one frame's turn at 30 fps. **Reset Preview** puts the joints back at rest.
 7. **Validate** runs the checks of §6 and writes the findings to the text block `acpack-validation.txt`.
 8. **Export Pack Content** validates, then writes the pack's content to a folder (§8). It refuses a folder that holds anything but an earlier export.
+9. **Send to Painter** writes the `painter/` folder (§5.1): the low and high FBX files, the export preset and `<id>.painter.json`. It warns about meshes without a UV map or a material.
+10. **Load Painter Textures** wires the materials to a livery's Painter textures (§5.1), by default the first of `painter.liveries`.
 
 The panel also shows the scene's **Pack id** and **Pack license** once Prepare Scene has set them. `builder/blender/validate.py` runs the checks from the command line, and `builder/blender/export_pack.py` the export.
 

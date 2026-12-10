@@ -24,7 +24,7 @@ BUILDER = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BUILDER / "blender"))
 sys.path.insert(0, str(BUILDER))
 import acpack_scene  # noqa: E402
-from acpack_scene import checks, export, layout, licenses, normalize, rig  # noqa: E402
+from acpack_scene import checks, export, layout, licenses, normalize, painter, rig  # noqa: E402
 from acpack import binary, pack  # noqa: E402
 from acpack import licenses as builder_licenses  # noqa: E402
 
@@ -479,6 +479,111 @@ class ExportTest(Base):
             with self.assertRaises(export.ExportError) as caught:
                 export.export_content(bpy.context, folder / "content", folder)
             self.assertEqual({f["check"] for f in caught.exception.findings}, {"licenses"})
+
+
+def _png(path: Path, rgba):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image = bpy.data.images.new(path.name + ".tmp", 4, 4, alpha=True)
+    image.pixels.foreach_set(list(rgba) * 16)
+    image.filepath_raw = str(path)
+    image.file_format = "PNG"
+    image.save()
+    bpy.data.images.remove(image)
+
+
+class PainterTest(Base):
+    """The Painter round trip on ExportTest's aircraft: its meshes out as FBX, Painter's textures back in."""
+    aircraft = ExportTest.aircraft
+
+    def test_send_to_painter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.aircraft(folder)
+            bpy.data.objects["Blade"].hide_set(True)
+            lod = bpy.data.collections.new("Exterior.LOD1")
+            self.scene.collection.children.link(lod)
+            _mesh("Body.LOD1", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], collection="Exterior.LOD1")
+            high = bpy.data.collections.new(painter.HIGH_COLLECTION)
+            bpy.data.collections["Reference"].children.link(high)
+            bpy.context.view_layer.layer_collection.children["Reference"].exclude = True
+            _mesh("Body_high", [(-0.5, -2, 0), (0.5, -2, 0), (0.5, 3, 0)], [(0, 1, 2)], collection=high.name)
+            bpy.ops.wm.save_as_mainfile(filepath=str(folder / "Tiny.blend"))
+            self.assertEqual(bpy.ops.acpack.send_to_painter(), {"FINISHED"})
+
+            out = folder / "painter"
+            self.assertEqual(sorted(p.name for p in out.iterdir()),
+                             ["Tiny.painter.json", "Tiny_high.fbx", "Tiny_low.fbx", "aircraft-pack-export.json"])
+            sidecar = json.loads((out / "Tiny.painter.json").read_text(encoding="utf-8"))
+            self.assertEqual(sidecar["textureSets"], ["Skin"])
+            self.assertEqual((sidecar["mesh"], sidecar["high"], sidecar["project"], sidecar["normalFormat"]),
+                             ("Tiny_low.fbx", "Tiny_high.fbx", "Tiny.spp", "OpenGL"))
+            self.assertEqual(sidecar["liveries"], ["default"])
+            preset = json.loads((out / "aircraft-pack-export.json").read_text(encoding="utf-8"))
+            self.assertEqual([m["fileName"] for m in preset["maps"]],
+                             ["$textureSet_BaseColor", "$textureSet_Normal", "$textureSet_ORM"])
+            # The scene is as it was
+            self.assertTrue({"Body", "Elevator", "Blade"} <= set(bpy.data.objects.keys()))
+            self.assertTrue(bpy.data.objects["Blade"].hide_get())
+            self.assertTrue(bpy.context.view_layer.layer_collection.children["Reference"].exclude)
+
+            bpy.ops.wm.read_factory_settings(use_empty=True)
+            bpy.ops.import_scene.fbx(filepath=str(out / "Tiny_low.fbx"))
+            imported = {obj.name: obj for obj in bpy.data.objects if obj.type == "MESH"}
+            self.assertEqual(sorted(imported), ["Blade_low", "Body_low", "Elevator_low"])
+            for obj in imported.values():
+                self.assertTrue(all(len(p.vertices) == 3 for p in obj.data.polygons))
+            elevator = imported["Elevator_low"]
+            ys = [(elevator.matrix_world @ v.co).y for v in elevator.data.vertices]
+            self.assertAlmostEqual(max(ys), 5.0, places=4)  # where the joint carries it, without the joint
+            self.assertEqual([s.material.name for s in imported["Body_low"].material_slots], ["Skin"])
+
+    def test_load_painter_textures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.aircraft(folder)
+            bpy.ops.wm.save_as_mainfile(filepath=str(folder / "Tiny.blend"))
+            default = folder / "textures" / "default"
+            _png(default / "Skin_BaseColor.png", (0.8, 0.2, 0.2, 1.0))
+            _png(default / "Skin_Normal.png", (0.5, 0.5, 1.0, 1.0))
+            _png(default / "Skin_ORM.png", (1.0, 0.5, 0.0, 1.0))
+            self.assertEqual(bpy.ops.acpack.load_painter_textures(), {"FINISHED"})
+
+            skin = bpy.data.materials["Skin"]
+            bsdf = skin.node_tree.nodes["Principled BSDF"]
+            color = bsdf.inputs["Base Color"].links[0].from_node
+            self.assertEqual((color.image.name, color.image.colorspace_settings.name), ("Skin_BaseColor.png", "sRGB"))
+            self.assertFalse(bsdf.inputs["Alpha"].is_linked)  # opaque
+            normal_map = bsdf.inputs["Normal"].links[0].from_node
+            self.assertEqual(normal_map.type, "NORMAL_MAP")
+            normal = normal_map.inputs["Color"].links[0].from_node
+            self.assertEqual(normal.image.colorspace_settings.name, "Non-Color")
+            roughness = bsdf.inputs["Roughness"].links[0]
+            self.assertEqual((roughness.from_node.type, roughness.from_socket.name), ("SEPARATE_COLOR", "Green"))
+            self.assertEqual(bsdf.inputs["Metallic"].links[0].from_socket.name, "Blue")
+            self.assertEqual(_errors(checks.run(self.scene, folder)), [])
+
+            data = export.export_content(bpy.context, folder / "content", folder)
+            self.assertEqual(data["liveries"], ["default"])
+            gltf = _glb_json(folder / "content" / "common" / "exterior_lod0.glb")
+            self.assertEqual(sorted(i["uri"] for i in gltf["images"]),
+                             ["Skin_BaseColor.png", "Skin_Normal.png", "Skin_ORM.png"])
+            material = gltf["materials"][0]
+            self.assertIn("normalTexture", material)
+            self.assertIn("occlusionTexture", material)
+            orm = gltf["textures"][material["occlusionTexture"]["index"]]["source"]
+            self.assertEqual(gltf["images"][orm]["uri"], "Skin_ORM.png")
+            self.assertEqual(gltf["textures"][material["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]]
+                             ["source"], orm)  # one ORM image
+            self.assertNotIn("alphaMode", material)
+
+            _png(default / "Skin_BaseColor.png", (0.8, 0.2, 0.2, 0.5))
+            (folder / "textures" / "upstream").mkdir()
+            result = painter.load_textures(self.scene, folder)
+            self.assertEqual((result["wired"], result["staleLiveries"]), (["Skin"], ["upstream"]))
+            self.assertTrue(bsdf.inputs["Alpha"].is_linked)
+            self.assertEqual(skin.surface_render_method, "BLENDED")
+            with self.assertRaises(painter.PainterError):
+                painter.load_textures(self.scene, folder, "night")
 
 
 if __name__ == "__main__":

@@ -43,7 +43,7 @@ Both write `<staging>/aircraft/<packId>/<version>/`: `manifest.json`, the `pc` a
 
 ## The Blender add-on
 
-[blender/acpack_scene](blender/acpack_scene) is the Aircraft Pack Scene add-on, a Blender 4.2+ extension: Prepare Scene, Normalize Imported, Pick Hinge, Make Joint, Set Map, Flip Sign, the channel preview, Validate and Export Pack Content, in the 3D viewport's sidebar ([docs/blender-scene.md §7](../docs/blender-scene.md#7-the-add-on)). Package it and install the ZIP (Edit > Preferences > Get Extensions > Install from Disk):
+[blender/acpack_scene](blender/acpack_scene) is the Aircraft Pack Scene add-on, a Blender 4.2+ extension: Prepare Scene, Normalize Imported, Pick Hinge, Make Joint, Set Map, Flip Sign, the channel preview, Validate, Export Pack Content, Send to Painter and Load Painter Textures, in the 3D viewport's sidebar ([docs/blender-scene.md §7](../docs/blender-scene.md#7-the-add-on)). Package it and install the ZIP (Edit > Preferences > Get Extensions > Install from Disk):
 
 ```
 blender --command extension build --source-dir blender/acpack_scene --output-dir <folder>

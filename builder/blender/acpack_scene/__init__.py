@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Kayo Games
-"""Aircraft Pack Scene: prepare, normalize, rig, validate and export a prepared-aircraft scene
-(docs/blender-scene.md).
+"""Aircraft Pack Scene: prepare, normalize, rig, validate and export a prepared-aircraft scene, and take it to
+Substance Painter and back (docs/blender-scene.md).
 
 The tools are in the 3D viewport's sidebar, tab Aircraft.
 """
@@ -12,7 +12,7 @@ import bmesh
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, PointerProperty,
                        StringProperty)
-from . import checks, export, layout, normalize, rig
+from . import checks, export, layout, normalize, painter, rig
 
 REPORT_TEXT = "acpack-validation.txt"
 _suspend_preview = False
@@ -301,6 +301,57 @@ class ACPACK_OT_export(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class ACPACK_OT_send_to_painter(bpy.types.Operator):
+    """Write painter/<id>_low.fbx (Exterior and Cockpit, triangulated, every material a texture set), the Bake.High
+    meshes as <id>_high.fbx, the export preset and <id>.painter.json beside the .blend"""
+    bl_idname = "acpack.send_to_painter"
+    bl_label = "Send to Painter"
+
+    def execute(self, context):
+        if not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend first: the painter folder is beside it")
+            return {"CANCELLED"}
+        try:
+            result = painter.send(context, Path(bpy.data.filepath).parent)
+        except painter.PainterError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        for warning in result["warnings"][:10]:
+            self.report({"WARNING"}, warning)
+        self.report({"INFO"}, f"{result['mesh']}: {result['meshes']} meshes, {len(result['textureSets'])} texture"
+                              f" sets{', with ' + result['high'] if result['high'] else ''}")
+        return {"FINISHED"}
+
+
+class ACPACK_OT_load_painter_textures(bpy.types.Operator):
+    """Wire every material to its Painter textures in textures/<livery>/: <Material>_BaseColor, _Normal and _ORM"""
+    bl_idname = "acpack.load_painter_textures"
+    bl_label = "Load Painter Textures"
+    bl_options = {"REGISTER", "UNDO"}
+
+    livery: StringProperty(name="Livery", description="Empty: the first of the scene's painter.liveries")
+
+    def execute(self, context):
+        if not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend first: the textures are beside it")
+            return {"CANCELLED"}
+        try:
+            result = painter.load_textures(context.scene, Path(bpy.data.filepath).parent, self.livery.strip())
+        except painter.PainterError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        for line in result["partial"][:10]:
+            self.report({"WARNING"}, line)
+        if result["missing"]:
+            self.report({"WARNING"}, f"{len(result['missing'])} materials have no {result['livery']} BaseColor:"
+                                     f" {', '.join(result['missing'][:5])}")
+        if result["staleLiveries"]:
+            self.report({"WARNING"}, f"textures/ folders not among the liveries (the export would ship them):"
+                                     f" {', '.join(result['staleLiveries'])}")
+        self.report({"INFO"}, f"{len(result['wired'])} materials wired to textures/{result['livery']}/")
+        return {"FINISHED"}
+
+
 class ACPACK_PT_panel(bpy.types.Panel):
     bl_label = "Aircraft Pack"
     bl_space_type = "VIEW_3D"
@@ -348,10 +399,16 @@ class ACPACK_PT_panel(bpy.types.Panel):
             col.label(text=settings.validation)
         col.operator(ACPACK_OT_export.bl_idname, icon="EXPORT")
 
+        col = self.layout.column(align=True)
+        col.label(text="Painter")
+        col.operator(ACPACK_OT_send_to_painter.bl_idname, icon="BRUSH_DATA")
+        col.operator(ACPACK_OT_load_painter_textures.bl_idname, icon="TEXTURE")
+
 
 CLASSES = (AcpackChannel, AcpackSettings, ACPACK_OT_prepare_scene, ACPACK_OT_normalize, ACPACK_OT_pick_hinge,
            ACPACK_OT_make_joint, ACPACK_OT_set_map, ACPACK_OT_flip_sign, ACPACK_OT_preview_refresh,
-           ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_OT_export, ACPACK_PT_panel)
+           ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_OT_export, ACPACK_OT_send_to_painter,
+           ACPACK_OT_load_painter_textures, ACPACK_PT_panel)
 
 
 def register():

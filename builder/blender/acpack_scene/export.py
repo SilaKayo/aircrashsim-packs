@@ -13,6 +13,7 @@ The scene must validate (checks.py) without errors. GLBs are Blender's glTF expo
 custom properties as extras and each image referenced by its file name, resolved against the livery's folder.
 """
 
+import contextlib
 import json
 import shutil
 import tempfile
@@ -102,11 +103,13 @@ def part_groups(scene):
 
 # GLB -----------------------------------------------------------------------------------------------------------------
 
-def _layer_collections(layer, names):
-    if layer.collection.name in names:
-        yield layer
+def _layer_collections(layer, names, ancestors=()):
+    """The layer collections of the named collections and of the collections holding them."""
     for child in layer.children:
-        yield from _layer_collections(child, names)
+        if child.collection.name in names:
+            yield from ancestors
+            yield child
+        yield from _layer_collections(child, names, ancestors + (child,))
 
 
 def _glb_from_gltf(gltf_path: Path, glb_path: Path, strip_suffix: str) -> list:
@@ -137,13 +140,16 @@ def _glb_from_gltf(gltf_path: Path, glb_path: Path, strip_suffix: str) -> list:
     return [node.get("name", "") for node in data.get("nodes", [])]
 
 
-def export_glb(context, collection, glb_path: Path, work: Path) -> list:
-    """Blender's glTF export of a collection and its part groups, hidden parts included."""
-    objects = list(collection.all_objects)
-    names = {collection.name} | {c.name for c in collection.children_recursive}
-    layers = list(_layer_collections(context.view_layer.layer_collection, names))
+@contextlib.contextmanager
+def exposed(context, collections, objects):
+    """The collections included and shown and the objects shown and selected (the active one the first), for an
+    exporter that takes the selection; everything put back afterwards."""
+    names = {c.name for c in collections} | {c.name for col in collections for c in col.children_recursive}
+    layers = list(dict.fromkeys(_layer_collections(context.view_layer.layer_collection, names)))
     saved_layers = [(layer, layer.exclude, layer.hide_viewport) for layer in layers]
-    saved = [(obj, obj.hide_get(), obj.hide_viewport, obj.hide_select, obj.select_get()) for obj in context.view_layer.objects]
+    saved = [(obj, obj.hide_get(), obj.hide_viewport, obj.hide_select, obj.select_get())
+             for obj in context.view_layer.objects]
+    active = context.view_layer.objects.active
     try:
         for layer in layers:
             layer.exclude = False
@@ -157,12 +163,7 @@ def export_glb(context, collection, glb_path: Path, work: Path) -> list:
             obj.select_set(True)
         if objects:
             context.view_layer.objects.active = objects[0]
-        gltf_path = work / f"{glb_path.stem}.gltf"
-        bpy.ops.export_scene.gltf(
-            filepath=str(gltf_path), check_existing=False, export_format="GLTF_SEPARATE", use_selection=True,
-            use_visible=False, export_extras=True, export_keep_originals=True, export_animations=False,
-            export_yup=True, export_apply=False, export_cameras=False, export_lights=False, export_skins=False,
-            export_morph=False, export_materials="EXPORT", export_texcoords=True, export_normals=True)
+        yield
     finally:
         for obj, hidden, hide_viewport, hide_select, selected in saved:
             obj.hide_viewport = hide_viewport
@@ -172,6 +173,18 @@ def export_glb(context, collection, glb_path: Path, work: Path) -> list:
         for layer, exclude, hide_viewport in saved_layers:
             layer.exclude = exclude
             layer.hide_viewport = hide_viewport
+        context.view_layer.objects.active = active
+
+
+def export_glb(context, collection, glb_path: Path, work: Path) -> list:
+    """Blender's glTF export of a collection and its part groups, hidden parts included."""
+    gltf_path = work / f"{glb_path.stem}.gltf"
+    with exposed(context, [collection], list(collection.all_objects)):
+        bpy.ops.export_scene.gltf(
+            filepath=str(gltf_path), check_existing=False, export_format="GLTF_SEPARATE", use_selection=True,
+            use_visible=False, export_extras=True, export_keep_originals=True, export_animations=False,
+            export_yup=True, export_apply=False, export_cameras=False, export_lights=False, export_skins=False,
+            export_morph=False, export_materials="EXPORT", export_texcoords=True, export_normals=True)
     return _glb_from_gltf(gltf_path, glb_path, _lod_suffix(collection))
 
 

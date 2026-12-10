@@ -1,0 +1,33 @@
+{
+  "name": "Aircraft Pack",
+  "maps": [
+    {
+      "fileName": "$textureSet_BaseColor",
+      "channels": [
+        {"destChannel": "R", "srcChannel": "R", "srcMapType": "documentMap", "srcMapName": "baseColor"},
+        {"destChannel": "G", "srcChannel": "G", "srcMapType": "documentMap", "srcMapName": "baseColor"},
+        {"destChannel": "B", "srcChannel": "B", "srcMapType": "documentMap", "srcMapName": "baseColor"},
+        {"destChannel": "A", "srcChannel": "L", "srcMapType": "documentMap", "srcMapName": "opacity"}
+      ],
+      "parameters": {"fileFormat": "png", "bitDepth": "8", "dithering": false}
+    },
+    {
+      "fileName": "$textureSet_Normal",
+      "channels": [
+        {"destChannel": "R", "srcChannel": "R", "srcMapType": "virtualMap", "srcMapName": "Normal_OpenGL"},
+        {"destChannel": "G", "srcChannel": "G", "srcMapType": "virtualMap", "srcMapName": "Normal_OpenGL"},
+        {"destChannel": "B", "srcChannel": "B", "srcMapType": "virtualMap", "srcMapName": "Normal_OpenGL"}
+      ],
+      "parameters": {"fileFormat": "png", "bitDepth": "8", "dithering": true}
+    },
+    {
+      "fileName": "$textureSet_ORM",
+      "channels": [
+        {"destChannel": "R", "srcChannel": "L", "srcMapType": "virtualMap", "srcMapName": "AO_Mixed"},
+        {"destChannel": "G", "srcChannel": "L", "srcMapType": "documentMap", "srcMapName": "roughness"},
+        {"destChannel": "B", "srcChannel": "L", "srcMapType": "documentMap", "srcMapName": "metallic"}
+      ],
+      "parameters": {"fileFormat": "png", "bitDepth": "8", "dithering": false}
+    }
+  ]
+}
