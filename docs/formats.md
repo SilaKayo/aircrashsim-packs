@@ -32,7 +32,7 @@ aircraft/<packId>/<version>/
 {
   "type": "aircraft",
   "id": "C172P",
-  "version": "2026-12-10T12:00:00Z",
+  "version": "20261210T120000Z",
   "formatVersion": 1,
   "license": "GPL-2.0-or-later",
   "source": "https://github.com/SilaKayo/aircrashsim-packs/releases/tag/<release>",
@@ -43,7 +43,7 @@ aircraft/<packId>/<version>/
 }
 ```
 
-- **`version`**: an ISO timestamp, the same convention as the map packs. A new version is a new folder, so files are never overwritten.
+- **`version`**: the build time as a UTC ISO 8601 timestamp in basic format (`20261210T120000Z`), without colons, so the same string names the version's folder on every platform. A new version is a new folder, so files are never overwritten.
 - **`formatVersion`**: the major version of this specification. An app refuses a pack whose major version it doesn't know.
 - **`url`**: relative to the manifest's folder.
 - **`source`**: present when the pack's license requires its source to be published.
@@ -278,3 +278,124 @@ chunks        chunkCount × { id: 4 bytes, size: u32, data: size bytes }
 | | `PARM` | parameters: name, type (0 f32, 1 string, 2 f32 list), value |
 | | `AXES` | command axes |
 | | `SNDS` | sounds (§4.4) |
+
+## 6. Source Manifests and Notices
+
+Each pack has a folder in this repository, next to the builder:
+
+```
+aircraft/<packId>/
+  pins.json              which upstream files the pack uses (input)
+  pack-info.json         title, authors, our changes, our own files (input)
+  UPSTREAM-LINKS.json    the pinned upstream files with their hashes (written by the builder)
+  NOTICE.md              the pack's notice (written by the builder), also inside each flavor ZIP
+SERVED.json              every file on the CDN, one per release
+```
+
+The builder writes the generated files with `python -m acpack` (see [builder/README.md](../builder/README.md)).
+
+### 6.1 pins.json
+
+```json
+{
+  "pack": "C172P",
+  "upstreams": [{
+    "name": "c172p",
+    "repo": "https://github.com/c172p-team/c172p",
+    "commit": "66ae50bd092ab2487caea3f53fbee7640920cdb9",
+    "license": "GPL-2.0-or-later",
+    "paths": ["Models/*.ac", "c172p.xml", "Engines/*.xml", "Sounds/*.wav"],
+    "files": {
+      "Sounds/stall2.wav": { "license": "LicenseRef-CC-BY", "author": "Morsule",
+                             "source": "https://www.youtube.com/watch?v=zTq8Jvoks2U",
+                             "licenseNote": "CC-BY, version not stated upstream" }
+    }
+  }]
+}
+```
+
+- **`paths`**: Git paths at the commit, with `*` and `?` wildcards. A pattern that matches nothing is an error.
+- **`files`**: per-file `license` (SPDX id, or a `LicenseRef-` for a license the upstream names without a version), `author`, `source` and `licenseNote`, taken from the upstream's Thanks, AUTHORS or README. A path not at the commit is an error.
+- **`commit`**: optional; the local clone's `HEAD` otherwise. A local clone is passed with `--clone <name>=<dir>`, so no machine path is committed.
+
+### 6.2 UPSTREAM-LINKS.json
+
+```json
+{
+  "formatVersion": 1,
+  "pack": "C172P",
+  "upstreams": [{
+    "name": "c172p",
+    "repo": "https://github.com/c172p-team/c172p",
+    "commit": "66ae50bd092ab2487caea3f53fbee7640920cdb9",
+    "tree": "34db1086ef...",
+    "license": "GPL-2.0-or-later",
+    "files": [
+      { "path": "Sounds/stall2.wav", "blob": "...", "sha256": "...", "size": 123456,
+        "license": "LicenseRef-CC-BY", "author": "Morsule", "source": "https://...",
+        "licenseNote": "CC-BY, version not stated upstream" }
+    ]
+  }]
+}
+```
+
+Every file is read from Git's object store at the commit, never from a working tree, so line-ending conversion on checkout can't change a hash. `blob` is Git's object id of the file and is checked against the commit's tree. `sha256` and `size` are of the same bytes. Anyone can check a file with `git rev-parse <commit>:<path>` or by hashing `git show <commit>:<path>`. Files are sorted by path. A file without `license` has its upstream's license.
+
+### 6.3 pack-info.json
+
+```json
+{
+  "id": "C172P",
+  "title": "Cessna 172P Skyhawk",
+  "authors": { "c172p": ["David Megginson", "Gilberto Agostinho", "..."] },
+  "changes": [{ "date": "2026-12-10", "change": "Converted to glTF and our rig, flight and sound formats" }],
+  "ownFiles": [{ "path": "sounds/flaps-motor.wav", "license": "LicenseRef-KayoGames" }],
+  "source": "https://github.com/SilaKayo/aircrashsim-packs/releases/tag/<release>"
+}
+```
+
+- **`authors`**: per upstream `name`.
+- **`changes`**: at least one, dated `YYYY-MM-DD` (GPL-2.0 §2(a)).
+- **`ownFiles`**: files we made, with their license; `author` defaults to Kayo Games.
+- **`source`**: the release that holds this pack's source archive. Required when the pack's license requires source.
+
+### 6.4 The pack's license
+
+The pack's license is combined from the licenses of all its files: the upstream files (their own or their upstream's) and our own files.
+
+| Files include | Pack license |
+|---|---|
+| no GPL file | `LicenseRef-KayoGames` |
+| GPL-2.0-or-later only | `GPL-2.0-or-later` |
+| any GPL-2.0-only | `GPL-2.0-only` |
+| any GPL-3.0-or-later | `GPL-3.0-or-later` |
+| any GPL-3.0-only | `GPL-3.0-only` |
+| GPL-2.0-only together with any GPL-3.0 | refused: the two can't share a pack |
+
+CC0, CC-BY and our own files don't change a GPL pack's license; they keep their own and are credited. A pack under GPL, LGPL or CC-BY-SA must carry its source link.
+
+### 6.5 NOTICE.md
+
+Generated from pack-info.json and UPSTREAM-LINKS.json, in this order:
+
+1. the title and id, and "An aircraft pack for Simulated Air Crash, published by Kayo Games";
+2. the pack's license (§6.4);
+3. **Upstream**: each upstream's repo, commit and license, and its authors;
+4. **Changes**: "Modifications Copyright (C) <years> Kayo Games", then each change with its date;
+5. **Other licenses**: each upstream file whose license differs from its upstream's, then each of our own files, with license, author, source and note;
+6. **Source**: the source link, and that the same archive is served as `source.zip`, when the license requires source.
+
+### 6.6 SERVED.json
+
+```json
+{
+  "formatVersion": 1,
+  "release": "<release tag>",
+  "files": [
+    { "path": "aircraft/C172P/20261210T120000Z/C172P-pc.zip", "size": 123456789, "sha256": "...",
+      "type": "aircraft", "pack": "C172P", "version": "20261210T120000Z" }
+  ]
+}
+```
+
+Written from the staging folder mirrored to the CDN, so it lists exactly what is served. Every file must sit under `<type>/<packId>/<version>/` (§2), with type `aircraft` or `airport`; anything else in the folder is an error. Each release's tag matches one SERVED.json.

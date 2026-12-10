@@ -18,6 +18,8 @@ The game itself is a separate program that reads these packs as data. It is not 
 - [docs/formats.md](docs/formats.md): every file in a pack, from the CDN manifest to the binary rig and flight-model files.
 - [docs/blender-scene.md](docs/blender-scene.md): the Blender scene every pack is exported from.
 
+[builder/](builder/README.md) writes each pack's UPSTREAM-LINKS.json and NOTICE.md, and the SERVED.json of each release.
+
 ## Licenses
 
 Each pack keeps the license of the aircraft it comes from, and each file in it is listed with its own license in the pack's `pack.json` and NOTICE file: a pack can hold CC0 or CC-BY sounds next to a GPL model. GPL-2.0 and GPL-3.0 content never share a pack. The pack builder is Kayo Games' own code, licensed under the GPL, version 2 or (at your option) any later version.
