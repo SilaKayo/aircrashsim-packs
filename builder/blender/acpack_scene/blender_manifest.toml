@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "acpack_scene"
+version = "1.0.0"
+name = "Aircraft Pack Scene"
+tagline = "Prepare, rig and validate aircraft scenes for aircraft packs"
+maintainer = "Kayo Games"
+type = "add-on"
+website = "https://github.com/SilaKayo/aircrashsim-packs"
+tags = ["Import-Export", "Rigging"]
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-2.0-or-later"]
+copyright = ["2026 Kayo Games"]

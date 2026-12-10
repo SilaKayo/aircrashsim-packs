@@ -356,7 +356,7 @@ Every file is read from Git's object store at the commit, never from a working t
 
 - **`authors`**: per upstream `name`.
 - **`changes`**: at least one, dated `YYYY-MM-DD` (GPL-2.0 §2(a)).
-- **`ownFiles`**: files we made, with their license; `author` defaults to Kayo Games.
+- **`ownFiles`**: files not taken from a pinned upstream (ours, or those of a model from another source), each with its license and `author`, which defaults to Kayo Games.
 - **`source`**: the release that holds this pack's source archive. Required when the pack's license requires source.
 
 ### 6.4 The pack's license

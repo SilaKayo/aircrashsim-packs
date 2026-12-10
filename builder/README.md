@@ -26,13 +26,29 @@ python -m acpack fg-import --aircraft ../work/upstream/c172p --config ../aircraf
 - **fg-fetch** clones the upstream at its pinned commit.
 - **fg-import** reads the aircraft's model, JSBSim and sound files and writes the prepared scene, its textures, sounds, report and UPSTREAM-LINKS.json. It needs Blender 4.2 or later for the `.blend`; [blender/build_scene.py](blender/build_scene.py) is the script Blender runs. [docs/flightgear-import.md](../docs/flightgear-import.md) describes what it maps, the import config and the report.
 
+## The Blender add-on
+
+[blender/acpack_scene](blender/acpack_scene) is the Aircraft Pack Scene add-on, a Blender 4.2+ extension: Prepare Scene, Normalize Imported, Pick Hinge, Make Joint, Set Map, Flip Sign, the channel preview and Validate, in the 3D viewport's sidebar ([docs/blender-scene.md §7](../docs/blender-scene.md#7-the-add-on)). Package it and install the ZIP (Edit > Preferences > Get Extensions > Install from Disk):
+
+```
+blender --command extension build --source-dir blender/acpack_scene --output-dir <folder>
+```
+
+The FlightGear importer's [blender/build_scene.py](blender/build_scene.py) builds its scenes with the add-on's code, and [blender/validate.py](blender/validate.py) runs its checks on a saved scene:
+
+```
+blender --background <scene.blend> --python blender/validate.py [-- --json findings.json]
+```
+
+It prints the findings and exits with 1 on any error.
+
 ## Tests
 
 ```
 python -m unittest discover -s tests
 ```
 
-The tests build a throwaway Git repository as the upstream, and a small synthetic FlightGear aircraft.
+The tests build a throwaway Git repository as the upstream, and a small synthetic FlightGear aircraft. With `ACPACK_BLENDER` set to the Blender executable they also run the add-on's tests inside Blender ([tests/blender/run_tests.py](tests/blender/run_tests.py)).
 
 ## License
 

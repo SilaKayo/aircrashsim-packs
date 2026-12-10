@@ -1,6 +1,6 @@
 # Importing a FlightGear Aircraft
 
-The importer turns a FlightGear aircraft, cloned at the commit `pins.json` pins, into a prepared Blender scene ([blender-scene.md](blender-scene.md)): its meshes and animations become parts and joints, its JSBSim file becomes the flight-model layout, and its sound XML becomes sound records. Everything it can't decide is listed in the import report for the hand pass.
+The importer turns a FlightGear aircraft, cloned at the commit `pins.json` pins, into a prepared Blender scene ([blender-scene.md](blender-scene.md)): its meshes and animations become parts and joints, its JSBSim file becomes the flight-model layout, and its sound XML becomes sound records. Everything it can't decide is listed in the import report for the hand pass, which goes on in Blender with the add-on ([blender-scene.md §7](blender-scene.md#7-the-add-on)) until Validate passes.
 
 ```
 python -m acpack fg-fetch  --pins ../aircraft/C172P/pins.json --into ../work/upstream/c172p

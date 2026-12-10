@@ -1,6 +1,6 @@
 # The Prepared-Aircraft Blender Scene
 
-Every pack is exported from one Blender scene that follows this contract, whatever the aircraft's source: FlightGear, our own model, a bought one. An importer produces the scene, Substance Painter textures it, and the exporter checks it and writes the pack ([formats.md](formats.md)). The checks listed in §6 run in the Blender add-on as well as in the exporter, so a scene can be validated while it's being prepared.
+Every pack is exported from one Blender scene that follows this contract, whatever the aircraft's source: FlightGear, our own model, a bought one. The `.blend` is the pipeline's one input: FlightGear aircraft arrive through our importer ([flightgear-import.md](flightgear-import.md)), every other format through Blender's own importers and the add-on (§7). Substance Painter textures the scene, and the exporter checks it and writes the pack ([formats.md](formats.md)). The checks listed in §6 run in the add-on as well as in the exporter, so a scene can be validated while it's being prepared.
 
 ## 1. Scene Setup
 
@@ -46,12 +46,14 @@ The layout of our per-surface flight model, placed on the aircraft like the mesh
 | `CenterOfMass` | empty | the CG at maximum take-off weight | `fm.massKg`, `fm.inertia` (Ixx, Iyy, Izz) |
 | `Surface.<Name>` | empty | surface frame: local X forward, Y to port (along the span), Z up; the fin rolled so Y points up its span and Z to starboard | `fm.incidenceDeg`, `fm.dynamicPressureRatio`, `fm.downwashRetained`, `fm.sweepDeg`, `fm.aspectRatioOverride`, `fm.polar` |
 | `Panel.<Name>` | cube mesh, child of its surface | the panel's box, in its surface's axes: X along the chord, Y along the span | `fm.chordFraction`, `fm.modulator`, `fm.controlAlphaEffectiveness`, `fm.fullScaleN` |
-| `Force.<Name>` | empty, single arrow | its local X is the force direction | `fm.role`, `fm.fullScaleN` |
+| `Force.<Name>` | empty, arrows | its local X is the force direction | `fm.role`, `fm.fullScaleN` |
 | `Gear.<Name>` | sphere empty | the fully extended wheel centre; display size = tyre radius; local Z up the strut | `fm.travelM`, `fm.staticSagM`, `fm.dampingRatio`, `fm.steer`, `fm.maxSteerDeg`, `fm.brakeChannel`, and the other gear fields |
 | `Strike.<Part>` | cube or capsule mesh | fitted to the mesh, not to a data sheet | — |
-| `Light.<Name>` | empty, single arrow | the lens; local X is a spot's beam | `fm.kind`, `fm.color`, `fm.strength`, `fm.blink`, `fm.cycleSeconds`, and the marker or spot fields |
+| `Light.<Name>` | empty, arrows | the lens; local X is a spot's beam | `fm.kind`, `fm.color`, `fm.strength`, `fm.blink`, `fm.cycleSeconds`, and the marker or spot fields |
 | `PropellerDisc` | circle empty | centred on the hub, display size = propeller radius; Blender draws the circle in the local XZ plane, so local Y is the shaft axis (the scene's own axes for a straight shaft) | `fm.joint` (the spinning joint), `fm.blurRpm`, `fm.radiusM` |
-| `EyePoint` | empty, single arrow | the pilot's eye; local X looks forward | — |
+| `EyePoint` | empty, arrows | the pilot's eye; local X looks forward | — |
+
+Empties whose local X carries a meaning (joints, forces, lights, the eye point) are drawn as arrows, which label X: Blender's single arrow points along Z.
 
 **Sounds** (formats.md §4.4) are `Sound.<Name>` empties at their attach point, with `snd.source` (a file in the `sounds/` folder beside the `.blend`, or `app:<id>`), `snd.channel`, `snd.mode`, `snd.trigger`, `snd.pitch` and `snd.volume` (input, output pair lists) and `snd.falloffM`. Each sound file has a sidecar `<file>.license.json` with its SPDX id, author and source URL, which the exporter copies into `pack.json` and `NOTICE.md`.
 
@@ -65,16 +67,36 @@ Tables and parameters (formats.md §4.2 and §4.3) aren't objects. They live as 
 
 ## 6. Checks
 
-The exporter refuses a scene that fails any of these:
+The exporter refuses a scene with any error, and the add-on's Validate lists the same findings ([checks.py](../builder/blender/acpack_scene/checks.py)). Warnings are for a person to look at.
 
-- the units and the orientation;
-- unique names across the scene;
-- every joint has a known `rig.kind`, a channel, and a `rig.map` with at least two pairs in increasing input order;
-- every `fm.modulator` is a `surface.*` channel that some joint uses;
-- symmetric pairs mirror across the XZ plane (panels, gear legs, lights and wing-tip strike shapes named …L and …R);
-- `Force.Weight` sits on `CenterOfMass`;
-- every gear leg has `0 < staticSagM < travelM`;
-- the sign check of formats.md §3.3, run on the scene's own joints;
-- UVs: no overlap within one texture set, except between meshes listed as sharing on purpose (`uv.shareWith`);
-- every image a material uses exists in the default livery, and every livery has the same file names;
-- every sound file exists and has a license sidecar.
+- **Scene:** metric units at scale 1.0; the `Exterior` and `Physics` collections; `CenterOfMass`, `Force.Weight`, `EyePoint` and at least one `Gear.*`.
+- **Orientation:** `Gear.Nose` ahead of the mains (or `Gear.Tail` behind them), so the nose points towards −Y; `EyePoint` looking forward (a warning).
+- **Names:** unique even ignoring case, because Unreal's names ignore case.
+- **Transforms:** every exported mesh at scale 1 without shear.
+- **Joints:** a known `rig.kind`, a channel, a `rig.map` of at least two pairs with increasing inputs, and not left posed by the preview; a joint that moves no visible mesh is a warning.
+- **Signs:** formats.md §3.3 on the scene's own joints at rest: the most-aft vertex under each surface joint, moved by its map at +1. A propeller that turns counter-clockwise seen from the cockpit is a warning, right only for a left-hand propeller.
+- **Modulators:** every `fm.modulator` is a `surface.*` channel that some joint uses.
+- **Gear:** every leg has `0 < fm.staticSagM < fm.travelM`.
+- **Weight:** `Force.Weight` within 1 cm of `CenterOfMass`.
+- **Symmetry:** in Physics, each `Panel`, `Gear`, `Light` or `Strike` named …L has its …R mirrored across the YZ plane within 2 cm, the L one on the port side (+X).
+- **UVs:** on the first UV map of every mesh with an image texture, inside 0..1 and without overlap within one texture set (material), measured on a 512 × 512 grid; meshes that name each other in `uv.shareWith` (names separated by spaces or commas) may overlap.
+- **Images:** every image a material uses is a file, not packed, directly in one `textures/<livery>/` folder beside the `.blend` (the default livery), and every other livery folder has the same file names.
+- **Sounds:** every `snd.source` that isn't `app:` exists in `sounds/` with a `.license.json` sidecar naming its license.
+
+## 7. The Add-on
+
+The Aircraft Pack Scene add-on ([builder/blender/acpack_scene](../builder/blender/acpack_scene), Blender 4.2 or later) prepares a scene from any source. Its tools are in the 3D viewport's sidebar, tab **Aircraft**.
+
+Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
+
+1. **Prepare Scene** sets metric units, creates the four collections, moves objects left in the scene's root into `Exterior`, and adds the Physics objects that are missing (centre of mass, forces, eye point, propeller disc, gear legs, wing, stabilizer and fin with their panels) at a light single's typical places, to be moved onto the aircraft. Running it again adds only what is missing.
+2. **Normalize Imported** turns the selected objects and their children to the scene frame: the model's nose and up axes become −Y and +Z, then a scale, or **Fit length** to the aircraft's real length; with **Cursor is the reference point**, the 3D cursor's point becomes the origin. Every mesh's transform is baked into its vertices (the object left at identity, as the FlightGear importer leaves its meshes); shared mesh data is made single-user; mirrored objects get their faces turned back outwards. Skinned meshes and armatures are refused: our rig is joint empties, so a bone-driven model is split into parts first.
+3. **Pick Hinge**, in Edit Mode with two vertices of the hinge line selected, puts the 3D cursor midway between them with its X along the line (from the first vertex selected to the second).
+4. **Make Joint** puts a joint at the 3D cursor, between the selected parts and their parent: kind, channel (with the channels of formats.md §3.4 to choose from) and a default map for the channel's range.
+5. **Set Map** writes the active joint's map from its input range and the outputs at both ends, neutral at 0 when the range spans it; **Flip Sign** negates the outputs.
+6. **Preview** lists a slider per channel the joints use and poses them; a spin joint shows one frame's turn at 30 fps. **Reset Preview** puts the joints back at rest.
+7. **Validate** runs the checks of §6 and writes the findings to the text block `acpack-validation.txt`.
+
+`builder/blender/validate.py` runs the same checks from the command line.
+
+A model from another source has no `pins.json`: its files go in `pack-info.json`'s `ownFiles` with their author and license (formats.md §6.3), and its license decides whether the pack is published (formats.md §6.4).

@@ -138,7 +138,7 @@ def add_model(builder: PlanBuilder, root, textures: dict, gear_names: dict) -> d
             props = {"rig.kind": joint["kind"], "rig.channel": channel, "rig.map": [x for pair in joint["map"]
                                                                                    for x in pair],
                      "fg.property": joint["property"] or ", ".join(joint["expression"]), "fg.file": joint["file"]}
-            name = builder.add(item.name, collection, matrix, props, parent=parent_joint, display="SINGLE_ARROW",
+            name = builder.add(item.name, collection, matrix, props, parent=parent_joint, display="ARROWS",
                                size=0.15)
             joint_names[id(item)] = builder.joint_names[id(item)] = name
             counts["joints"] += 1
@@ -186,10 +186,8 @@ def add_layout(builder: PlanBuilder, layout: dict, sounds: list):
 
     for surface in layout["surfaces"]:
         origin = fg_to_blender(surface["position"])
-        matrix = _blender_matrix(FORWARD, (1.0, 0.0, 0.0) if surface["fin"] else UP, origin)
-        if surface["fin"]:
-            # Rolled so +Z points to starboard (-X in Blender): local Y up the span.
-            matrix = _blender_matrix(FORWARD, (-1.0, 0.0, 0.0), origin)
+        # The fin is rolled so +Z points to starboard (-X in Blender): local Y up the span.
+        matrix = _blender_matrix(FORWARD, (-1.0, 0.0, 0.0) if surface["fin"] else UP, origin)
         wing = surface["name"] == "Wing"
         surface_name = builder.add(f"Surface.{surface['name']}", "Physics", matrix, {
             "fm.incidenceDeg": 0.0, "fm.dynamicPressureRatio": 1.0 if wing else 0.9,
@@ -210,7 +208,7 @@ def add_layout(builder: PlanBuilder, layout: dict, sounds: list):
                     _blender_matrix(fg_to_blender(force["direction"]), UP if force["role"] != "Weight" else FORWARD,
                                     fg_to_blender(force["position"])),
                     {"fm.role": force["role"], "fm.fullScaleN": round(force["fullScaleN"], 1)},
-                    display="SINGLE_ARROW", size=0.6)
+                    display="ARROWS", size=0.6)
 
     for leg in layout["gear"]:
         builder.add(f"Gear.{leg['name']}", "Physics", _blender_matrix(FORWARD, UP, fg_to_blender(leg["wheelCenter"])), {
@@ -230,7 +228,7 @@ def add_layout(builder: PlanBuilder, layout: dict, sounds: list):
             props.update({"fm.glowScale": 1.0, "fm.glowSizeM": 0.15})
         builder.add(f"Light.{light['name']}", "Physics",
                     _blender_matrix(fg_to_blender(light["direction"]), UP, fg_to_blender(light["position"])), props,
-                    display="SINGLE_ARROW", size=0.25)
+                    display="ARROWS", size=0.25)
 
     propeller = layout.get("propeller")
     if propeller:
@@ -243,7 +241,7 @@ def add_layout(builder: PlanBuilder, layout: dict, sounds: list):
 
     eye = layout["eyePoint"]
     builder.add("EyePoint", "Physics", _blender_matrix(FORWARD, UP, fg_to_blender(eye["position"])), {},
-                display="SINGLE_ARROW", size=0.3)
+                display="ARROWS", size=0.3)
 
     for sound in sounds:
         position = fg_to_blender(sound["position"]) if sound["position"] else (0.0, 0.0, 0.0)
