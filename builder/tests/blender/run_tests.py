@@ -444,9 +444,28 @@ class ExportTest(Base):
             self.assertEqual(export._sd_caps(images, 2), {"skin.png": 2})  # pack.sdMaxPx
             bpy.data.materials["Skin"]["painter.sdSize"] = 4
             self.assertEqual(export._sd_caps(images, 2), {"skin.png": 4})  # the set's own
-            export.export_content(bpy.context, folder / "content", folder)
+            data = export.export_content(bpy.context, folder / "content", folder)
             skin = (folder / "content" / "sd" / "textures" / "default" / "skin.png").read_bytes()
             self.assertEqual(struct.unpack(">II", skin[16:24]), (4, 4))
+            # Nothing was scaled, so hd would repeat sd: the export leaves it out.
+            self.assertEqual(data["flavors"], ["sd"])
+            self.assertEqual(data["hdSkipped"], "no texture is larger than its sd size")
+            self.assertFalse((folder / "content" / "hd").exists())
+
+    def test_hd_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.aircraft(folder)
+            data = export.export_content(bpy.context, folder / "content", folder)
+            self.assertEqual(data["flavors"], ["sd", "hd"])
+            self.assertNotIn("hdSkipped", data)
+            self.scene[export.HD_PROP] = False
+            data = export.export_content(bpy.context, folder / "content", folder)
+            self.assertEqual((data["flavors"], data["hdSkipped"]), (["sd"], "pack.hd is off"))
+            self.assertFalse((folder / "content" / "hd").exists())
+            result = pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1")
+            self.assertEqual(sorted(p.name for p in result["folder"].iterdir()), ["Tiny-sd.zip", "manifest.json"])
+            self.assertEqual(list(result["manifest"]["flavors"]), ["sd"])
 
     def test_gpl_pack_has_source(self):
         with tempfile.TemporaryDirectory() as tmp:

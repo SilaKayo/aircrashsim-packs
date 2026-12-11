@@ -4,8 +4,8 @@
 
     <staging>/aircraft/<packId>/<version>/
       manifest.json
-      <packId>-hd.zip, <packId>-sd.zip    pack.json, the GLBs, textures, sounds, rig.bin, flight.bin, COPYING,
-                                              NOTICE.md
+      <packId>-sd.zip, <packId>-hd.zip    pack.json, the GLBs, textures, sounds, rig.bin, flight.bin, COPYING,
+                                              NOTICE.md; hd only when the export wrote it
       source.zip                              when the pack's license requires its source: the scene folder
 
 The pack's license is combined from its files' (formats.md §6.4) and must be the license the scene declares.
@@ -23,7 +23,7 @@ from .binary import flight_bin, rig_bin
 from .hashing import sha256_bytes, sha256_file
 from .notice import render_notice
 
-FLAVORS = ("hd", "sd")
+FLAVORS = ("sd", "hd")  # sd in every pack; hd only when the export wrote it (pack-data.json's flavors)
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LICENSE_TEXTS = {"GPL-2.0-only": "COPYING", "GPL-2.0-or-later": "COPYING", "GPL-3.0-only": "COPYING-GPL-3.0",
@@ -96,6 +96,9 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
     if data.get("formatVersion") != FORMAT_VERSION:
         raise PackError(f"pack-data.json format {data.get('formatVersion')}, this builder writes {FORMAT_VERSION}")
     pack_id = data["pack"]
+    flavors = [f for f in FLAVORS if f in data.get("flavors", FLAVORS)]
+    if "sd" not in flavors:
+        raise PackError("every pack has the sd flavor: pack-data.json's flavors lack it")
     if info.get("id") != pack_id:
         raise PackError(f"pack-info.json is for {info.get('id')}, the scene for {pack_id}")
     links = links or {"upstreams": []}
@@ -138,7 +141,7 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
         manifest["source"] = info["source"]
     manifest["flavors"] = {}
 
-    for flavor in FLAVORS:
+    for flavor in flavors:
         entries = dict(common)
         flavor_dir = content / flavor
         if flavor_dir.is_dir():
@@ -181,4 +184,4 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
         _zip(folder / "source.zip", entries)
 
     (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
-    return {"folder": folder, "manifest": manifest}
+    return {"folder": folder, "manifest": manifest, "hdSkipped": data.get("hdSkipped")}

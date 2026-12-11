@@ -15,6 +15,7 @@ Every pack is exported from one Blender scene that follows this contract, whatev
 | `pack.id` | the pack's id (formats.md §2); Prepare Scene sets the `.blend`'s name |
 | `pack.license` | the license the pack is published under (SPDX id); Prepare Scene sets `LicenseRef-KayoGames`, the FlightGear importer the license its upstream files combine to |
 | `pack.lodRatios` | Make LODs' levels: each level's share of `Exterior`'s triangles, numbers separated by spaces or commas, each below the one before; `0.5 0.25` when absent (§2.1) |
+| `pack.hd` | off (`0`) for a pack with the sd flavor only; on when absent, though the export still leaves hd out when no texture is larger than its sd copy (§8) |
 | `pack.sdMaxPx` | the sd flavor's largest texture side, 1024 when absent; a texture set's own `sdSize` (§5.2) replaces it for that set's textures |
 
 ## 2. Collections
@@ -189,9 +190,11 @@ The export is the scene's half of a pack: what Blender writes. `python -m acpack
   pack-data.json             the rig and flight records in the pack frame, the liveries, the part groups,
                              every file's license, the validation warnings
   common/                    exterior_lod0.glb..., cockpit.glb, sounds/
-  hd/textures/<livery>/      every livery at full size
-  sd/textures/<livery>/  every livery scaled to pack.sdMaxPx, or a set's painter.sdSize
+  sd/textures/<livery>/      every livery scaled to pack.sdMaxPx, or a set's painter.sdSize
+  hd/textures/<livery>/      every livery at full size, when the pack has hd
 ```
+
+- **Flavors:** sd always. hd is written when `pack.hd` isn't off and at least one texture is larger than its sd copy; otherwise pack-data.json's `flavors` is `["sd"]`, its `hdSkipped` says why, and `acpack pack` prints it.
 
 - **GLBs:** Blender's glTF export of each exported collection with its part groups, hidden parts included, custom properties as `extras` and each image referenced by its file name alone (formats.md §3.1). Every joint must be a node of its GLB.
 - **Rig:** each joint's origin and local X converted to the pack frame (formats.md §1), and its map with rotate and spin outputs negated (right-handed to left-handed).

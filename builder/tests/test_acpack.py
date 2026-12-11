@@ -326,6 +326,18 @@ class PackTest(unittest.TestCase):
     def write(self):
         (self.content / "pack-data.json").write_text(json.dumps(self.data), encoding="utf-8")
 
+    def test_sd_only(self):
+        self.data["flavors"] = ["sd"]
+        self.write()
+        result = pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", self.scene)
+        self.assertEqual(list(result["manifest"]["flavors"]), ["sd"])
+        self.assertEqual(sorted(p.name for p in result["folder"].iterdir()),
+                         ["PLANE-sd.zip", "manifest.json", "source.zip"])
+        self.data["flavors"] = ["hd"]  # sd is in every pack
+        self.write()
+        with self.assertRaises(pack.PackError):
+            pack.build_pack(self.content, self.info, self.links, self.root / "staging", "2", self.scene)
+
     def test_gpl_pack(self):
         self.write()
         result = pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", self.scene)

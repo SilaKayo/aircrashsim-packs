@@ -6,9 +6,10 @@ which writes the binary files, the ZIPs and the manifest.
     <out>/
       pack-data.json            the rig and flight records in the pack frame, the files' licenses
       common/                   exterior_lod0.glb..., cockpit.glb, sounds/
-      hd/textures/<livery>/     the liveries at full size
       sd/textures/<livery>/     the liveries at most `pack.sdMaxPx` (1024) on a side, or a texture set's own
-                                painter.sdSize
+                                painter.sdSize; every pack has it
+      hd/textures/<livery>/     the liveries at full size; left out when `pack.hd` is off, or when no texture is
+                                larger than its sd size (hd would repeat sd)
 
 The scene must validate (checks.py) without errors. GLBs are Blender's glTF export of each exported collection, with
 custom properties as extras and each image referenced by its file name, resolved against the livery's folder.
@@ -28,6 +29,7 @@ from . import checks, flightdata, lods, rig
 
 FORMAT_VERSION = 1
 SD_MAX_PX = 1024
+HD_PROP = "pack.hd"  # scene property: off for a pack with the sd flavor only
 # The flight model's own defaults (the app's gear leg), written where a Gear.* object doesn't set the field.
 GEAR_DEFAULTS = {"reboundDampingScale": 1.0, "bumpStopEngageFraction": 0.75, "bumpStopStiffnessRatio": 4.0,
                  "frictionMu": 0.7, "rollingResistance": 0.02, "corneringStiffnessPerLoad": 8.0,
@@ -338,7 +340,8 @@ def _sd_caps(images: dict, default: int) -> dict:
     return {name: own.get(name, default) for name in images}
 
 
-def _scaled_copy(source: Path, target: Path, max_px: int):
+def _scaled_copy(source: Path, target: Path, max_px: int) -> bool:
+    """source copied to target at most max_px on a side; True when it had to be scaled down."""
     image = bpy.data.images.load(str(source), check_existing=False)
     try:
         width, height = image.size
@@ -348,8 +351,9 @@ def _scaled_copy(source: Path, target: Path, max_px: int):
             image.filepath_raw = str(target)
             image.file_format = "PNG"
             image.save()
-        else:
-            shutil.copyfile(source, target)
+            return True
+        shutil.copyfile(source, target)
+        return False
     finally:
         bpy.data.images.remove(image)
 
@@ -397,17 +401,27 @@ def export_content(context, out: Path, blend_dir: Path = None) -> dict:
     if images:
         default = _image_path(next(iter(images.values())), blend_dir).parent.name
         liveries = [default] + sorted(p.name for p in textures.iterdir() if p.is_dir() and p.name != default)
+    # The sd flavor always; hd only when wanted and when some texture is larger than its sd copy.
     caps = _sd_caps(images, int(scene.get("pack.sdMaxPx", SD_MAX_PX)))
+    scaled = False
     for livery in liveries:
-        for flavor in ("hd", "sd"):
-            folder = out / flavor / "textures" / livery
+        folder = out / "sd" / "textures" / livery
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in sorted(images):
+            scaled |= _scaled_copy(textures / livery / name, folder / name, caps[name])
+    flavors, hd_skipped = ["sd"], None
+    if not bool(scene.get(HD_PROP, True)):
+        hd_skipped = f"{HD_PROP} is off"
+    elif not scaled:
+        hd_skipped = "no texture is larger than its sd size"
+    else:
+        flavors.append("hd")
+        for livery in liveries:
+            folder = out / "hd" / "textures" / livery
             folder.mkdir(parents=True, exist_ok=True)
             for name in sorted(images):
-                source = textures / livery / name
-                if flavor == "hd":
-                    shutil.copyfile(source, folder / name)
-                else:
-                    _scaled_copy(source, folder / name, caps[name])
+                shutil.copyfile(textures / livery / name, folder / name)
+    for livery in liveries:
         for name, image in images.items():
             tagged = image.get("src.license") if livery == liveries[0] else None
             files[f"textures/{livery}/{name}"] = {"license": tagged or license_id}
@@ -424,8 +438,10 @@ def export_content(context, out: Path, blend_dir: Path = None) -> dict:
                                      if sidecar.get(k)}
 
     data = {"formatVersion": FORMAT_VERSION, "pack": scene.get("pack.id") or Path(bpy.data.filepath).stem,
-            "license": license_id, "liveries": liveries, "partGroups": part_groups(scene),
+            "license": license_id, "flavors": flavors, "liveries": liveries, "partGroups": part_groups(scene),
             "glb": [g["file"] for g in glbs], "rig": joints, "flight": flight, "files": files,
             "warnings": [f["message"] for f in findings if f["level"] == "warning"]}
+    if hd_skipped:
+        data["hdSkipped"] = hd_skipped
     (out / "pack-data.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
     return data

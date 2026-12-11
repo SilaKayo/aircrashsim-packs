@@ -32,6 +32,8 @@ def _print_pack(result):
     manifest = result["manifest"]
     sizes = ", ".join(f"{name} {flavor['size'] / 1e6:.1f} MB" for name, flavor in manifest["flavors"].items())
     print(f"{manifest['id']} {manifest['version']} ({manifest['license']}): {sizes} -> {result['folder']}")
+    if result.get("hdSkipped"):
+        print(f"  no hd flavor: {result['hdSkipped']}")
 
 
 def main(argv=None) -> int:

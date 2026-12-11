@@ -23,10 +23,12 @@ On the CDN, each pack version sits in its own immutable folder:
 ```
 aircraft/<packId>/<version>/
   manifest.json          what the app fetches first
-  <packId>-hd.zip        full-size textures: desktop
-  <packId>-sd.zip        reduced textures: mobile
+  <packId>-sd.zip        reduced textures: every pack has it
+  <packId>-hd.zip        full-size textures: optional
   source.zip             published packs only: the source archive of this version
 ```
+
+The two flavors hold the same files except the textures. **sd** is in every pack; **hd** is left out when the pack's scene turns it off or when none of its textures is larger than its sd copy, since hd would then repeat sd (blender-scene.md §8). The app downloads one flavor per pack: sd on iOS and Android, and on Windows and macOS hd when the manifest lists it, otherwise sd.
 
 The ZIPs are written with their entries sorted by path and fixed timestamps (1980-01-01), so the same content always gives the same bytes.
 
@@ -41,14 +43,15 @@ The ZIPs are written with their entries sorted by path and fixed timestamps (198
   "license": "GPL-2.0-or-later",
   "source": "https://github.com/SilaKayo/aircrashsim-packs/releases/tag/<release>",
   "flavors": {
-    "hd": { "url": "C172P-hd.zip", "size": 123456789, "sha256": "..." },
-    "sd": { "url": "C172P-sd.zip", "size": 45678901,  "sha256": "..." }
+    "sd": { "url": "C172P-sd.zip", "size": 45678901,  "sha256": "..." },
+    "hd": { "url": "C172P-hd.zip", "size": 123456789, "sha256": "..." }
   }
 }
 ```
 
 - **`version`**: the build time as a UTC ISO 8601 timestamp in basic format (`20261210T120000Z`), without colons, so the same string names the version's folder on every platform. A new version is a new folder, so files are never overwritten.
 - **`formatVersion`**: the major version of this specification. An app refuses a pack whose major version it doesn't know.
+- **`flavors`**: always `sd`; `hd` only when the pack has it.
 - **`url`**: relative to the manifest's folder.
 - **`source`**: present when the pack's license requires its source to be published.
 
