@@ -75,7 +75,22 @@ The layout of our per-surface flight model, placed on the aircraft like the mesh
 
 Empties whose local X carries a meaning (joints, forces, lights, the eye point) are drawn as arrows, which label X: Blender's single arrow points along Z.
 
-**Gear legs and the ground in the viewport.** The add-on draws each visible `Gear.<Name>` as what it means, in the 3D viewport only (nothing is an object, exported or rendered): the tyre at full extension (faint) and at its static sag (bright), in the wheel's plane; the strut's travel up local Z with its end ticks; the static sag on the strut; the contact point; and a label with the leg's name, travel, sag and tyre radius. With three legs or more it draws the ground through their static contact points, as a translucent plane with a 1 m grid, and states the attitude the aircraft rests at (pitch nose up or down, roll right or left wing down) and the `Exterior` mesh nearest the ground that isn't at a wheel (its lowest point further than 1.5 tyre radii from every contact point), with its height above the ground, in red under 5 cm. A gear leg whose fields are missing takes the defaults of a new one: tyre radius 0.2 m (or the empty's display size), travel 0.15 m, static sag 0.05 m, damping ratio 0.5, locked steering, no brake.
+**In the viewport.** The add-on draws the Physics objects as what they mean, in the 3D viewport only (nothing it draws is an object, exported or rendered), each kind with its own toggle (§7):
+
+- **Gear legs**: the tyre at full extension (faint) and at its static sag (bright), in the wheel's plane; the strut's travel up local Z with its end ticks; the static sag on the strut; the contact point.
+- **The ground**, with three gear legs or more: the plane through their static contact points, translucent with a 1 m grid, and in the viewport's corner the attitude the aircraft rests at (pitch nose up or down, roll right or left wing down) and the `Exterior` mesh nearest the ground that isn't at a wheel (its lowest point further than 1.5 tyre radii from every contact point), with its height above the ground, in red under 5 cm.
+- **Centre of mass**: the CG symbol.
+- **Surfaces**: each panel's outline in its own plane, its leading edge (local +X) thicker, its force station at `fm.chordFraction` from the leading edge with the lift axis (local Z); panels with a modulator in another colour.
+- **Forces**: an arrow along local X, its length the force at full scale, coloured by role (Weight blue, Thrust green, Drag red).
+- **Strike shapes**: the box or the capsule the exporter derives from the mesh, in red.
+- **Lights**: a marker's glow (`fm.glowSizeM`) in its colour; a spot's outer and inner cones, their sides 2 m long (the reach when shorter), so a wide cone stays near its lens.
+- **Propeller disc**: the disc, translucent, and the shaft.
+- **Eye point**: a view cone along local X (60° wide, 16:9).
+- **Sounds**: a marker, and the falloff sphere of a selected sound.
+
+The selected objects get a label: the name, and the sizes and fields that matter for the kind (a gear leg's travel, sag and tyre radius; a panel's chord, span and modulator; a sound's channel, mode and falloff…).
+
+A field that is missing reads as the exporter's default: for a gear leg, tyre radius 0.2 m (or the empty's display size), travel 0.15 m, static sag 0.05 m, damping ratio 0.5, locked steering, no brake.
 
 **Sounds** (formats.md §4.4) are `Sound.<Name>` empties at their attach point, with `snd.source` (a file in the `sounds/` folder beside the `.blend`, or `app:<id>`), `snd.channel`, `snd.mode`, `snd.trigger`, `snd.pitch` and `snd.volume` (input, output pair lists) and `snd.falloffM`. Each sound file has a sidecar `<file>.license.json` with its SPDX id, author and source URL, which the exporter copies into `pack.json` and `NOTICE.md`.
 
@@ -179,15 +194,16 @@ Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
 11. **Load Painter Textures** wires the materials to a livery's Painter textures (§5.1), by default the first of `painter.liveries`.
 12. **Make LODs** makes `Exterior.LOD1`, `Exterior.LOD2`… again from `Exterior` (§2.1), one level per ratio of `pack.lodRatios` (or the ratios typed in the operator, which it records there), replacing the earlier LOD collections.
 
-The **Physics** panel, in the same tab, holds the viewport drawing of §4 and the gear legs' fields:
+The **Physics** panel, in the same tab, holds the viewport drawing of §4 and the active Physics object's fields:
 
-- **Gear**, **Ground** and **Labels** turn the drawing of the legs, of the ground and of the labels on or off.
-- With a gear leg active, its fields typed: **Tyre radius**, **Travel**, **Static sag** (in the scene's length unit), **Damping ratio**, **Steering** (Locked, Steered by the rudder pedals, or Castor), **Max steer** (when steered or castoring) and **Brake channel** (−1 for none). They read and write the leg's `fm.*` properties, lengths rounded to 0.1 mm; the tyre radius is also the empty's display size.
+- **Gear**, **Ground**, **Mass**, **Surfaces**, **Forces**, **Strikes**, **Lights**, **Propeller**, **Eye** and **Sounds** turn each kind's drawing on or off, **Labels** the labels.
+- With a Physics object active, its kind's fields typed: lengths in the scene's length unit, lists as menus (a gear leg's steering, a force's role, a light's kind, a strike shape's shape, a sound's mode), colours as colour fields, and names searched from what the scene has (a surface's polar from the table pairs of `fm.tables.json`, a panel's modulator from the `surface.*` channels, the propeller disc's joint from the spin joints, a sound's channel and source file, a light's blink curve). Fields that don't apply are hidden: a spot's cone for a marker, the analytic polar's parameters for a surface on tables, a sound's trigger unless it is a one-shot. They read and write the object's `fm.*` and `snd.*` properties, lengths rounded to 0.1 mm; the tyre radius and the propeller's radius are also the empty's display size.
+- A panel's chord and span (its box's size) and a sound's pitch and volume maps, shown.
 - The attitude on the ground and the lowest part not at a wheel, as drawn.
 
-Two handles sit on the active gear leg: an arrow at the top of its travel, dragged up or down the strut, and one at the tyre's front, dragged along local X for the radius. Shift drags finely, Ctrl on a 5 mm step; Esc or a right-click puts the value back. Each drag is one undo step.
+Handles sit on the active object for the lengths that matter: a gear leg's travel (an arrow at its top, dragged up or down the strut) and tyre radius (at the tyre's front, along local X), a marker light's glow size, the propeller disc's radius and a sound's falloff. Shift drags finely, Ctrl on a 5 mm step; Esc or a right-click puts the value back. Each drag is one undo step.
 
-**Add > Aircraft Pack > Gear Leg** adds a leg to `Physics` at the 3D cursor, named after the leg chosen (Nose, MainL, MainR, Tail, or another name), local X forward and Z up, with the default fields; a name already used is refused.
+**Add > Aircraft Pack** adds a Physics object at the 3D cursor, with its kind's default fields: a **Centre of Mass**, **Propeller Disc** or **Eye Point** when the scene has none; a **Surface** (Wing, Stabilizer, or Fin rolled with its Z to starboard); a **Panel** under the active surface, in its axes; a **Force** (Weight down, Thrust forward, Drag aft, with its role); a **Gear Leg** (Nose steered, MainL and MainR on brake channels 0 and 1, Tail); a **Strike Shape** box (a capsule for the Propeller); a **Light** (the navigation lights NavLeft red and NavRight green pointing outboard, Tail, a Beacon and two strobes blinking, Landing and Taxi spots); a **Sound**. **Other…** asks for a name of one's own. A name already used is refused.
 
 The panel also shows the scene's **Pack id** and **Pack license** once Prepare Scene has set them. `builder/blender/validate.py` runs the checks from the command line, and `builder/blender/export_pack.py` the export.
 

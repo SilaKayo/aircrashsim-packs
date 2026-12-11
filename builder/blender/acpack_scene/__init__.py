@@ -41,7 +41,23 @@ class AcpackSettings(bpy.types.PropertyGroup):
     show_ground: BoolProperty(name="Ground", default=True, update=overlays._redraw,
                               description="Draw the ground through the static contact points, with the attitude")
     show_labels: BoolProperty(name="Labels", default=True, update=overlays._redraw,
-                              description="Name and size labels in the viewport")
+                              description="Labels of the selected Physics objects: name, sizes, fields")
+    show_mass: BoolProperty(name="Mass", default=True, update=overlays._redraw,
+                            description="Draw the centre of mass")
+    show_surfaces: BoolProperty(name="Surfaces", default=True, update=overlays._redraw,
+                                description="Draw the surfaces' panels with their force stations")
+    show_forces: BoolProperty(name="Forces", default=True, update=overlays._redraw,
+                              description="Draw the force stations' arrows, coloured by role")
+    show_strikes: BoolProperty(name="Strikes", default=True, update=overlays._redraw,
+                               description="Draw the strike shapes")
+    show_lights: BoolProperty(name="Lights", default=True, update=overlays._redraw,
+                              description="Draw the lights: a marker's glow, a spot's cone")
+    show_propeller: BoolProperty(name="Propeller", default=True, update=overlays._redraw,
+                                 description="Draw the propeller disc")
+    show_eye: BoolProperty(name="Eye", default=True, update=overlays._redraw,
+                           description="Draw the eye point's view")
+    show_sounds: BoolProperty(name="Sounds", default=True, update=overlays._redraw,
+                              description="Draw the sounds, and a selected sound's falloff")
 
 
 KIND_ITEMS = [(k, k.capitalize(), f"{k} about or along the joint's local X") for k in rig.KINDS]

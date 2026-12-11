@@ -24,8 +24,8 @@ BUILDER = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BUILDER / "blender"))
 sys.path.insert(0, str(BUILDER))
 import acpack_scene  # noqa: E402
-from acpack_scene import (checks, export, layout, licenses, lods, normalize, overlays, painter, rig,  # noqa: E402
-                          unwrap)
+from acpack_scene import (checks, export, layout, licenses, lods, normalize, overlays, painter, physics,  # noqa: E402
+                          rig, unwrap)
 from acpack import binary, pack  # noqa: E402
 from acpack import licenses as builder_licenses  # noqa: E402
 
@@ -815,12 +815,12 @@ class OverlaysTest(Base):
 
     def clear(self):
         """No gear legs (Prepare Scene adds stubs)."""
-        for obj in [o for o in bpy.data.collections["Physics"].all_objects if overlays.is_gear(o)]:
+        for obj in physics.physics_objects("gear", visible=False):
             bpy.data.objects.remove(obj)
 
     def leg(self, name, at, radius=0.2, sag=0.05):
         bpy.context.scene.cursor.location = at
-        self.assertEqual(bpy.ops.acpack.add_gear_leg(leg="Other", other=name), {"FINISHED"})
+        self.assertEqual(bpy.ops.acpack.add_physics(kind="gear", name=name), {"FINISHED"})
         obj = bpy.data.objects["Gear." + name]
         obj.acpack_tire_radius = radius
         obj.acpack_static_sag = sag
@@ -833,18 +833,20 @@ class OverlaysTest(Base):
 
     def test_add_gear_leg(self):
         bpy.context.scene.cursor.location = (0.5, -1.0, 0.3)
-        self.assertEqual(bpy.ops.acpack.add_gear_leg(leg="Nose"), {"FINISHED"})
+        self.assertEqual(bpy.ops.acpack.add_physics(kind="gear", name="Nose"), {"FINISHED"})
         obj = bpy.data.objects["Gear.Nose"]
         self.assertIn(obj.name, bpy.data.collections["Physics"].objects)
         self.assertEqual(bpy.context.view_layer.objects.active, obj)
-        self.assertEqual({f: obj["fm." + f] for f in overlays.GEAR_DEFAULTS}, overlays.GEAR_DEFAULTS)
-        self.assertAlmostEqual(obj.empty_display_size, overlays.GEAR_DEFAULTS["tireRadiusM"])
+        expected = dict(physics.GEAR_DEFAULTS, steer=1, maxSteerDeg=30.0)  # the Nose preset steers
+        self.assertEqual({f: obj["fm." + f] for f in physics.GEAR_DEFAULTS}, expected)
+        self.assertAlmostEqual(obj.empty_display_size, physics.GEAR_DEFAULTS["tireRadiusM"])
         m = obj.matrix_world
         self.assertAlmostEqual((m.translation - Vector((0.5, -1.0, 0.3))).length, 0.0, places=6)
         self.assertAlmostEqual((m.to_3x3() @ Vector((1, 0, 0)) - overlays.FORWARD).length, 0.0, places=6)
         self.assertAlmostEqual((m.to_3x3() @ Vector((0, 0, 1)) - overlays.UP).length, 0.0, places=6)
+        self.assertEqual(bpy.data.objects["Gear.Nose"]["fm.brakeChannel"], -1)
         with self.assertRaises(RuntimeError):  # exists already: reported as an error
-            bpy.ops.acpack.add_gear_leg(leg="Nose")
+            bpy.ops.acpack.add_physics(kind="gear", name="Nose")
         self.assertEqual(len([o for o in bpy.data.objects if o.name.startswith("Gear.Nose")]), 1)
 
     def test_typed_fields(self):
@@ -864,10 +866,10 @@ class OverlaysTest(Base):
         del obj["fm.tireRadiusM"]
         obj.empty_display_size = 0.31
         self.assertAlmostEqual(obj.acpack_tire_radius, 0.31, places=6)  # no field: the display size
-        other = bpy.data.objects.new("Force.Thrust", None)
+        other = bpy.data.objects.new("Force.Thrust2", None)  # not in Physics
         other.acpack_travel = 0.5
         self.assertNotIn("fm.travelM", other)
-        self.assertEqual(other.acpack_travel, 0.0)
+        self.assertAlmostEqual(other.acpack_travel, physics.GEAR_DEFAULTS["travelM"], places=6)  # read: the default
 
     def test_leg_state(self):
         obj = self.leg("Nose", (0.0, -2.0, 1.0), radius=0.25, sag=0.1)
@@ -938,11 +940,150 @@ class OverlaysTest(Base):
         self.assertEqual(overlays.drag_value(0.15, 0.3, 0.0, 0.01), 0.01)
 
     def test_registered(self):
-        for cls in overlays.CLASSES:
+        for cls in (*overlays.CLASSES, *physics.CLASSES):
             self.assertIn("bl_rna", cls.__dict__, cls.__name__)  # given to a class when registered
         self.assertIn(overlays._on_depsgraph, bpy.app.handlers.depsgraph_update_post)
         settings = self.scene.acpack
-        self.assertTrue(settings.show_gear and settings.show_ground and settings.show_labels)
+        self.assertTrue(all(getattr(settings, name) for name in overlays.TOGGLES))
+        for field in physics.FIELDS.values():
+            self.assertTrue(hasattr(bpy.types.Object, field.prop), field.prop)
+
+
+class PhysicsLibraryTest(Base):
+    """The other Physics kinds (physics.py): naming, adding, typed fields, and what the viewport draws of them."""
+
+    def setUp(self):
+        super().setUp()
+        self.prepared()
+
+    def add(self, kind, name="", at=(0.0, 0.0, 0.0)):
+        bpy.context.scene.cursor.location = at
+        obj = physics.add_object(bpy.context, kind, name)
+        self.assertEqual(physics.kind_of(obj).id, kind)
+        return obj
+
+    def test_kinds_of_the_stubs(self):
+        kinds = {o.name: physics.kind_of(o).id for o in physics.physics_objects(visible=False)}
+        self.assertEqual(kinds["CenterOfMass"], "mass")
+        self.assertEqual(kinds["Force.Weight"], "force")
+        self.assertEqual(kinds["Surface.Wing"], "surface")
+        self.assertEqual(kinds["Panel.WingInnerL"], "panel")
+        self.assertEqual(kinds["Gear.Nose"], "gear")
+        self.assertEqual(kinds["PropellerDisc"], "propeller")
+        self.assertEqual(kinds["EyePoint"], "eye")
+        # a part named like a Physics object elsewhere isn't one
+        outside = _mesh("Panel.Instruments", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)], "Cockpit")
+        self.assertIsNone(physics.kind_of(outside))
+        self.assertNotIn(outside, physics.physics_objects())
+        # every stub has a label, as the viewport writes it
+        for obj in physics.physics_objects(visible=False):
+            at, first, second, colour = overlays.label(obj)
+            self.assertTrue(first, obj.name)
+        self.assertEqual(overlays.label(bpy.data.objects["Force.Weight"])[2], "Weight · full scale 9807 N")
+
+    def test_add_presets_and_singles(self):
+        self.assertRaises(physics.AddError, physics.add_object, bpy.context, "mass")  # Prepare Scene made it
+        bpy.data.objects.remove(bpy.data.objects["EyePoint"])
+        eye = self.add("eye", at=(0.3, -0.4, 0.6))
+        self.assertEqual(eye.name, "EyePoint")
+        weight = bpy.data.objects["Force.Weight"]
+        bpy.data.objects.remove(weight)
+        weight = self.add("force", "Weight")
+        self.assertEqual(weight["fm.role"], "Weight")
+        self.assertAlmostEqual((weight.matrix_world.to_3x3().col[0] - Vector((0, 0, -1))).length, 0.0, places=6)
+        nav = self.add("light", "NavLeft", at=(5.0, 0.0, 1.0))
+        self.assertEqual((nav["fm.kind"], list(nav["fm.color"])), ("marker", [0.9, 0.1, 0.1]))
+        self.assertIn("fm.glowSizeM", nav)
+        self.assertNotIn("fm.outerConeDeg", nav)  # a marker has no cone
+        landing = self.add("light", "Landing")
+        self.assertEqual((landing["fm.kind"], landing["fm.outerConeDeg"]), ("spot", 20.0))
+        self.assertNotIn("fm.glowSizeM", landing)
+        strike = self.add("strike", "Propeller")
+        self.assertEqual((strike.type, strike["fm.shape"], strike.display_type), ("MESH", "capsule", "WIRE"))
+        self.assertTrue(strike.hide_render)
+        sound = self.add("sound", "Horn")
+        self.assertEqual((sound["snd.mode"], sound["snd.falloffM"]), (0, 0.0))
+        self.assertNotIn("snd.trigger", sound)  # a one-shot's only
+        self.assertRaises(physics.AddError, physics.add_object, bpy.context, "sound", "")
+        fin = bpy.data.objects["Surface.Fin"]
+        self.assertAlmostEqual((fin.matrix_world.to_3x3().col[2] - Vector((-1, 0, 0))).length, 0.0, places=6)
+
+    def test_panel_goes_under_a_surface(self):
+        bpy.context.view_layer.objects.active = bpy.data.objects["Force.Thrust"]
+        self.assertRaises(physics.AddError, physics.add_object, bpy.context, "panel", "Strake")
+        wing = bpy.data.objects["Surface.Wing"]
+        bpy.context.view_layer.objects.active = wing
+        panel = self.add("panel", "Strake", at=(0.0, -1.0, 1.0))
+        self.assertEqual(panel.parent, wing)
+        self.assertAlmostEqual((panel.matrix_world.translation - Vector((0, -1, 1))).length, 0.0, places=5)
+        self.assertEqual(panel["fm.modulator"], "")
+        # chord 1 m along the wing's X (forward): the station a quarter chord behind the leading edge
+        corners, station, lift = overlays.panel_station(panel)
+        self.assertAlmostEqual((station - Vector((0.0, -1.25, 1.0))).length, 0.0, places=5)
+        self.assertAlmostEqual((lift - Vector((0, 0, 1))).length, 0.0, places=5)
+        panel.acpack_chord_fraction = 0.5
+        self.assertAlmostEqual((overlays.panel_station(panel)[1] - Vector((0.0, -1.0, 1.0))).length, 0.0, places=5)
+        export_panels = {p["name"]: p for s in export.surface_records(physics.physics_objects(visible=False))
+                         for p in s["panels"]}
+        self.assertAlmostEqual(export_panels["Strake"]["chordM"], 1.0, places=5)
+        self.assertAlmostEqual(export_panels["Strake"]["chordFraction"], 0.5)
+
+    def test_typed_fields_of_every_kind(self):
+        thrust = bpy.data.objects["Force.Thrust"]
+        thrust.acpack_role = "Drag"
+        self.assertEqual(thrust["fm.role"], "Drag")
+        thrust.acpack_full_scale_n = 1234.56
+        self.assertEqual(thrust["fm.fullScaleN"], 1234.6)
+        mass = bpy.data.objects["CenterOfMass"]
+        mass.acpack_inertia = (1.0, 2.0, 3.0)
+        self.assertEqual(list(mass["fm.inertia"]), [1.0, 2.0, 3.0])
+        wing = bpy.data.objects["Surface.Wing"]
+        self.assertEqual(wing.acpack_polar, "analytic")
+        self.assertAlmostEqual(wing.acpack_polar_stall_alpha_deg, 16.0)
+        wing.acpack_polar = "wing"
+        visible = [f.key for f in physics.BY_ID["surface"].fields if f.show is None or f.show(wing)]
+        self.assertNotIn("fm.polar.stallAlphaDeg", visible)  # tables, not the analytic parameters
+        light = self.add("light", "Beacon")
+        light.acpack_color = (0.5, 0.25, 1.0)
+        self.assertEqual(list(light["fm.color"]), [0.5, 0.25, 1.0])
+        self.assertEqual(light.acpack_kind, "marker")
+        light.acpack_kind = "spot"
+        self.assertEqual(light["fm.kind"], "spot")
+        sound = self.add("sound", "Stall")
+        sound.acpack_snd_mode = "1"
+        sound.acpack_snd_channel = "event.stallWarning"
+        self.assertEqual((sound["snd.mode"], sound["snd.channel"]), (1, "event.stallWarning"))
+        self.assertTrue(physics.FIELDS["snd.trigger"].show(sound))
+        disc = bpy.data.objects["PropellerDisc"]
+        disc.acpack_radius_m = 1.1
+        self.assertEqual((disc["fm.radiusM"], round(disc.empty_display_size, 4)), (1.1, 1.1))
+        # what the exporter reads back
+        flight = export.flight_records(self.scene, physics.physics_objects(visible=False), {}, {})
+        self.assertEqual({f["name"]: f["role"] for f in flight["forces"]}["Thrust"], "Drag")
+        self.assertEqual({l["name"]: l["kind"] for l in flight["lights"]}["Beacon"], "spot")
+        self.assertEqual({s["name"]: s["channel"] for s in flight["sounds"]}["Stall"], "event.stallWarning")
+
+    def test_drawn_shapes(self):
+        spot = self.add("light", "Landing", at=(0.0, -1.0, 0.0))
+        o, x, y, z, (along, outer), (inner_along, inner) = overlays.spot_cone(spot)
+        # 300 m reach: the sides drawn 2 m long, the rims where they end
+        self.assertAlmostEqual(math.hypot(along, outer), overlays.SPOT_LENGTH_M)
+        self.assertAlmostEqual(outer / along, math.tan(math.radians(20.0)))
+        self.assertAlmostEqual(math.hypot(inner_along, inner), overlays.SPOT_LENGTH_M)
+        spot.acpack_outer_cone_deg = 80.0  # a courtesy light's wide cone stays within 2 m of its lens
+        self.assertLess(overlays.spot_cone(spot)[4][1], overlays.SPOT_LENGTH_M)
+        self.assertAlmostEqual((x - overlays.FORWARD).length, 0.0, places=6)
+        eye = bpy.data.objects["EyePoint"]
+        origin, corners, up = overlays.eye_frustum(eye)
+        centre = sum(corners, Vector()) / 4.0
+        self.assertAlmostEqual((centre - origin).length, overlays.EYE_DEPTH_M, places=5)
+        width = (corners[0] - corners[1]).length
+        self.assertAlmostEqual(width / (corners[1] - corners[2]).length, overlays.EYE_ASPECT, places=5)
+        lines = overlays.capsule_lines(Matrix.Identity(4), 0.2, 0.5, segments=8)
+        self.assertEqual(len(lines) % 2, 0)
+        self.assertAlmostEqual(max(v.z for v in lines), 0.7, places=6)  # the cap's top: half height + radius
+        self.assertEqual(len(overlays.box_edges([Vector(c) for c in bpy.data.objects["Panel.Fin"].bound_box])), 24)
+        self.assertEqual(len(overlays.arrow(Vector(), Vector((0, 0, 1)), Vector((1, 0, 0)))), 6)
 
 
 if __name__ == "__main__":

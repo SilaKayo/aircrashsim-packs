@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Kayo Games
-"""The Physics collection drawn as what it means (docs/blender-scene.md §4), for the gear legs: each leg's tyre at full
-extension and at its static sag, its strut travel, its contact point; the ground through the static contact points,
-with the attitude the aircraft sits at and its lowest part that isn't a wheel. Handles in the viewport set the active
-leg's travel and tyre radius, each drag one undo step; the sidebar shows its fields typed; Add > Aircraft Pack >
-Gear Leg makes one.
-
-Drawn in the viewport only: nothing here is an object, exported or rendered.
+"""The Physics collection drawn as what it means (docs/blender-scene.md §4), in the 3D viewport only: nothing here is
+an object, exported or rendered. Each kind of physics.py has its drawing and a toggle: the gear legs (the tyre at full
+extension and at its static sag, the strut travel, the contact point) and the ground through the static contact
+points, with the attitude the aircraft rests at and its lowest part that isn't a wheel; the centre of mass; the
+surfaces' panels with their force stations; the forces; the strike shapes; the lights; the propeller disc; the eye
+point's view; the sounds' falloff. Handles drag the active object's lengths, each drag one undo step; the Physics
+panel shows its fields typed.
 """
 
 import math
@@ -15,27 +15,32 @@ import blf
 import bpy
 import gpu
 import numpy as np
-from bpy.props import EnumProperty, FloatProperty, IntProperty, StringProperty
 from bpy.app.handlers import persistent
 from bpy_extras.view3d_utils import location_3d_to_region_2d, region_2d_to_origin_3d, region_2d_to_vector_3d
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
 
-from . import layout, rig
+from . import physics
 
-FORWARD = Vector((0.0, -1.0, 0.0))  # the nose points towards -Y
-PORT = Vector((1.0, 0.0, 0.0))
-UP = Vector((0.0, 0.0, 1.0))
-GEAR_DEFAULTS = {"tireRadiusM": 0.2, "travelM": 0.15, "staticSagM": 0.05, "dampingRatio": 0.5, "steer": 0,
-                 "maxSteerDeg": 0.0, "brakeChannel": -1}
-STEER_ITEMS = [("0", "Locked", "the wheel doesn't turn"), ("1", "Steered", "turned by the rudder pedals"),
-               ("2", "Castor", "turns freely")]
+FORWARD = physics.FORWARD
+UP = physics.UP
 
-TYRE = (1.0, 0.85, 0.2)
-STRUT = (1.0, 0.55, 0.1)
+TYRE = physics.TYRE
+STRUT = physics.STRUT
 SAG = (0.3, 0.85, 1.0)
 GROUND = (0.25, 0.85, 0.35)
 WARN = (1.0, 0.25, 0.2)
+TEXT = (0.9, 0.9, 0.9)
+MASS = (0.95, 0.95, 0.95)
+SURFACE = (0.35, 0.75, 1.0)
+CONTROL = (1.0, 0.6, 0.9)
+ROLE_COLOURS = {"Weight": (0.45, 0.6, 1.0), "Thrust": (0.35, 0.95, 0.45), "Drag": (1.0, 0.45, 0.3)}
+PROPELLER = (0.8, 0.8, 1.0)
+EYE = (1.0, 1.0, 0.5)
+SOUND = (0.7, 0.6, 1.0)
+FORCE_LENGTH_M = 1.2  # a force arrow at full scale
+SPOT_LENGTH_M = 2.0   # a spot's cone drawn with sides this long at most
+EYE_FOV_DEG, EYE_ASPECT, EYE_DEPTH_M = 60.0, 16.0 / 9.0, 0.6
 
 _handles = []
 _cache = {"mesh_key": None, "meshes": [], "plane_key": None, "lowest": None}
@@ -44,21 +49,15 @@ _cache = {"mesh_key": None, "meshes": [], "plane_key": None, "lowest": None}
 # The legs and the ground ---------------------------------------------------------------------------------------------
 
 def is_gear(obj) -> bool:
-    return obj is not None and obj.type == "EMPTY" and obj.name.startswith("Gear.") and ".LOD" not in obj.name
+    return physics.BY_ID["gear"].matches(obj)
 
 
 def gear_legs(scene) -> list:
-    physics = bpy.data.collections.get("Physics")
-    if physics is None:
-        return []
-    return [o for o in physics.all_objects if is_gear(o) and o.visible_get()]
+    return physics.physics_objects("gear")
 
 
 def _get(obj, field):
-    value = obj.get("fm." + field)
-    if field == "tireRadiusM" and value is None:
-        return float(obj.empty_display_size)
-    return value if value is not None else GEAR_DEFAULTS[field]
+    return physics.get(obj, "fm." + field)
 
 
 def leg_state(obj, down=None) -> dict:
@@ -171,13 +170,62 @@ def lowest_part(plane, legs: list):
     return best
 
 
-# Drawing -------------------------------------------------------------------------------------------------------------
+# Shapes --------------------------------------------------------------------------------------------------------------
 
-def _circle(centre, u, v, radius, segments=32):
+def circle(centre, u, v, radius, segments=32) -> list:
+    """A circle as line segments (pairs of points) in the plane of u and v."""
     pts = [centre + (u * math.cos(2 * math.pi * i / segments) + v * math.sin(2 * math.pi * i / segments)) * radius
            for i in range(segments)]
     return [c for i in range(segments) for c in (pts[i], pts[(i + 1) % segments])]
 
+
+def arrow(start, end, side, head=0.15) -> list:
+    """A line from start to end with a two-stroke head, in the plane of the line and `side`."""
+    d = end - start
+    if d.length < 1e-9:
+        return []
+    back = d.normalized() * min(head, d.length * 0.4)
+    s = side.normalized() * min(head, d.length * 0.4) * 0.5
+    return [start, end, end, end - back + s, end, end - back - s]
+
+
+def box_edges(corners) -> list:
+    """The 12 edges of a box given its 8 corners in Blender's bound_box order."""
+    edges = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7))
+    return [corners[i] for e in edges for i in e]
+
+
+def _axes(obj):
+    m = obj.matrix_world.normalized()
+    r = m.to_3x3()
+    return m.translation.copy(), r.col[0].normalized(), r.col[1].normalized(), r.col[2].normalized()
+
+
+def _local_box(obj):
+    """A mesh's bounding box in its local axes: (min, max)."""
+    corners = [Vector(c) for c in obj.bound_box]
+    return (Vector((min(c.x for c in corners), min(c.y for c in corners), min(c.z for c in corners))),
+            Vector((max(c.x for c in corners), max(c.y for c in corners), max(c.z for c in corners))))
+
+
+def capsule_lines(matrix, radius, half_height, segments=24) -> list:
+    """A capsule along local Z: its two rims, four side lines and the end caps' arcs."""
+    out = []
+    x, y, z = (Vector(matrix.col[i][:3]).normalized() for i in range(3))
+    centre = matrix.translation
+    for sign in (1.0, -1.0):
+        ring = centre + z * half_height * sign
+        out += circle(ring, x, y, radius, segments)
+        for side in (x, y):
+            arc = [ring + (side * math.cos(math.pi * i / segments) + z * sign * math.sin(math.pi * i / segments))
+                   * radius for i in range(segments + 1)]
+            out += [c for i in range(segments) for c in (arc[i], arc[i + 1])]
+    for side in (x, -x, y, -y):
+        out += [centre + side * radius + z * half_height, centre + side * radius - z * half_height]
+    return out
+
+
+# Drawing -------------------------------------------------------------------------------------------------------------
 
 def _lines(coords, colour, width, alpha=1.0):
     if not coords:
@@ -194,6 +242,12 @@ def _tris(coords, indices, colour, alpha):
     shader = gpu.shader.from_builtin("UNIFORM_COLOR")
     shader.uniform_float("color", (*colour, alpha))
     batch_for_shader(shader, "TRIS", {"pos": [tuple(c) for c in coords]}, indices=indices).draw(shader)
+
+
+def _disc(centre, u, v, radius, colour, alpha, segments=48):
+    pts = [centre] + [centre + (u * math.cos(2 * math.pi * i / segments) + v * math.sin(2 * math.pi * i / segments))
+                      * radius for i in range(segments)]
+    _tris(pts, [(0, 1 + i, 1 + (i + 1) % segments) for i in range(segments)], colour, alpha)
 
 
 def _ground_frame(normal):
@@ -222,14 +276,14 @@ def _draw_ground(plane):
         grid += [point + u * umin + v * b, point + u * umax + v * b]
     _lines(grid, GROUND, 1.0, 0.35)
     _lines([c for i in range(4) for c in (corners[i], corners[(i + 1) % 4])], GROUND, 2.0, 0.8)
+    gpu.state.depth_test_set("NONE")
 
 
-def _draw_leg(leg, selected):
-    w = 1.0 if not selected else 2.0
+def _draw_leg(leg, w):
     side = leg["x"].cross(leg["z"]).normalized()  # the axle
     # the tyre at full extension (faint) and at the static sag (bright), in the wheel's plane
-    _lines(_circle(leg["centre"], leg["x"], leg["z"], leg["radius"]), TYRE, 1.0 * w, 0.35)
-    _lines(_circle(leg["static"], leg["x"], leg["z"], leg["radius"]), TYRE, 2.0 * w, 0.95)
+    _lines(circle(leg["centre"], leg["x"], leg["z"], leg["radius"]), TYRE, 1.0 * w, 0.35)
+    _lines(circle(leg["static"], leg["x"], leg["z"], leg["radius"]), TYRE, 2.0 * w, 0.95)
     # the strut's travel, from full extension to full compression, with end ticks
     top = leg["centre"] + leg["z"] * leg["travel"]
     tick = leg["radius"] * 0.5
@@ -241,24 +295,159 @@ def _draw_leg(leg, selected):
     _lines([c - leg["x"] * r, c + leg["x"] * r, c - side * r, c + side * r], GROUND, 2.0 * w)
 
 
+def _draw_mass(obj, w):
+    o, x, y, z = _axes(obj)
+    r = 0.15
+    _lines(circle(o, x, y, r) + circle(o, x, z, r) + circle(o, y, z, r), MASS, 1.5 * w)
+    _lines([o - x * r * 1.4, o + x * r * 1.4, o - y * r * 1.4, o + y * r * 1.4, o - z * r * 1.4, o + z * r * 1.4],
+           MASS, 1.0 * w)
+    # the CG symbol's dark quarters, in the side plane
+    for q in (0, 2):
+        a0, a1 = q * math.pi / 2, (q + 1) * math.pi / 2
+        pts = [o] + [o + (y * math.cos(a0 + (a1 - a0) * i / 8) + z * math.sin(a0 + (a1 - a0) * i / 8)) * r
+                     for i in range(9)]
+        _tris(pts, [(0, i, i + 1) for i in range(1, 9)], (0.1, 0.1, 0.1), 0.85)
+
+
+def _draw_force(obj, w):
+    o, x, y, z = _axes(obj)
+    colour = ROLE_COLOURS.get(physics.get(obj, "fm.role"), TEXT)
+    _lines(arrow(o, o + x * FORCE_LENGTH_M, y if abs(x.dot(UP)) > 0.9 else z, 0.2), colour, 3.0 * w)
+
+
+def panel_station(panel):
+    """A panel's outline (4 corners in its own plane), its force station (at chordFraction from the leading edge,
+    the panel's local +X) and its lift axis (local Z)."""
+    low, high = _local_box(panel)
+    m = panel.matrix_world
+    zmid = (low.z + high.z) / 2.0
+    corners = [m @ Vector((a, b, zmid)) for a, b in ((high.x, low.y), (high.x, high.y), (low.x, high.y),
+                                                     (low.x, low.y))]
+    fraction = float(physics.get(panel, "fm.chordFraction"))
+    station = m @ Vector((high.x - (high.x - low.x) * fraction, (low.y + high.y) / 2.0, zmid))
+    lift = (m.to_3x3() @ Vector((0.0, 0.0, 1.0))).normalized()
+    return corners, station, lift
+
+
+def _draw_panel(panel, w):
+    corners, station, lift = panel_station(panel)
+    colour = CONTROL if physics.get(panel, "fm.modulator") else SURFACE
+    _lines([c for i in range(4) for c in (corners[i], corners[(i + 1) % 4])], colour, 1.5 * w)
+    _lines([corners[0], corners[1]], colour, 3.0 * w)  # the leading edge
+    side = (corners[1] - corners[0]).normalized()
+    _lines(arrow(station, station + lift * 0.4, side, 0.08), colour, 2.0 * w)
+    r = 0.06
+    _lines([station - side * r, station + side * r], colour, 2.0 * w)
+
+
+def _draw_surface(obj, w):
+    o, x, y, z = _axes(obj)
+    _lines(arrow(o, o + x * 0.5, z, 0.1) + [o, o + y * 0.3], SURFACE, 1.5 * w, 0.8)
+
+
+def _draw_strike(obj, w):
+    m = obj.matrix_world
+    if physics.get(obj, "fm.shape") == "capsule":
+        low, high = _local_box(obj)
+        size = high - low
+        centre = m @ ((low + high) / 2.0)
+        scale = m.to_scale()
+        axes = m.to_3x3().normalized().to_4x4()
+        axes.translation = centre
+        radius = max(size.x * scale.x, size.y * scale.y) / 2.0
+        half_height = max(size.z * scale.z / 2.0 - radius, 0.0)
+        _lines(capsule_lines(axes, radius, half_height), WARN, 2.0 * w)
+    else:
+        _lines(box_edges([m @ Vector(c) for c in obj.bound_box]), WARN, 2.0 * w)
+
+
+def spot_cone(obj):
+    """A spot light's cone as drawn: the apex, its axes (the beam along local X), and for the outer and inner cones
+    the distance along the beam and the radius of their rims; the sides are SPOT_LENGTH_M long (the reach when
+    shorter), so a wide cone stays near its lens."""
+    o, x, y, z = _axes(obj)
+    side = min(float(physics.get(obj, "fm.attenuationM")), SPOT_LENGTH_M)
+    rims = []
+    for key in ("fm.outerConeDeg", "fm.innerConeDeg"):
+        angle = math.radians(min(float(physics.get(obj, key)), 80.0))
+        rims.append((side * math.cos(angle), side * math.sin(angle)))
+    return o, x, y, z, rims[0], rims[1]
+
+
+def _draw_light(obj, w):
+    colour = tuple(physics.get(obj, "fm.color"))
+    if physics.get(obj, "fm.kind") == "spot":
+        o, x, y, z, (along, outer), (inner_along, inner) = spot_cone(obj)
+        end = o + x * along
+        rim = circle(end, y, z, outer)
+        _lines(rim + [o, end + y * outer, o, end - y * outer, o, end + z * outer, o, end - z * outer],
+               colour, 1.5 * w, 0.8)
+        _lines(circle(o + x * inner_along, y, z, inner), colour, 1.0 * w, 0.45)
+    else:
+        o, x, y, z = _axes(obj)
+        r = float(physics.get(obj, "fm.glowSizeM"))
+        _disc(o, y, z, r, colour, 0.35)
+        _lines(circle(o, y, z, r) + circle(o, x, y, r) + circle(o, x, z, r), colour, 1.5 * w, 0.9)
+        _lines(arrow(o, o + x * max(r * 2.0, 0.1), y, r * 0.5), colour, 1.0 * w, 0.8)
+
+
+def _draw_propeller(obj, w):
+    o, x, y, z = _axes(obj)
+    r = float(physics.get(obj, "fm.radiusM"))
+    _disc(o, x, z, r, PROPELLER, 0.12)  # Blender's circle empty lies in the local XZ plane: Y is the shaft
+    _lines(circle(o, x, z, r, 64), PROPELLER, 1.5 * w, 0.9)
+    _lines([o - y * 0.3, o + y * 0.3], PROPELLER, 2.0 * w)
+
+
+def eye_frustum(obj):
+    """The eye point's view: its origin and the four corners of a rectangle EYE_DEPTH_M ahead (local X)."""
+    o, x, y, z = _axes(obj)
+    half_w = EYE_DEPTH_M * math.tan(math.radians(EYE_FOV_DEG / 2.0))
+    half_h = half_w / EYE_ASPECT
+    centre = o + x * EYE_DEPTH_M
+    return o, [centre + y * a * half_w + z * b * half_h for a, b in ((1, 1), (-1, 1), (-1, -1), (1, -1))], z
+
+
+def _draw_eye(obj, w):
+    o, corners, up = eye_frustum(obj)
+    rim = [c for i in range(4) for c in (corners[i], corners[(i + 1) % 4])]
+    top = (corners[0] + corners[1]) / 2.0
+    _lines(rim + [c for corner in corners for c in (o, corner)] + [top, top + up * 0.06], EYE, 1.5 * w)
+
+
+def _draw_sound(obj, w):
+    o, x, y, z = _axes(obj)
+    falloff = float(physics.get(obj, "snd.falloffM"))
+    _lines(circle(o, x, y, 0.08) + [o, o + z * 0.12], SOUND, 2.0 * w)
+    if falloff > 0 and obj.select_get():  # often hundreds of metres: drawn for a selected sound only
+        _lines(circle(o, x, y, falloff, 64) + circle(o, x, z, falloff, 64) + circle(o, y, z, falloff, 64),
+               SOUND, 1.0, 0.6)
+
+
+DRAW = {"mass": _draw_mass, "surface": _draw_surface, "panel": _draw_panel, "force": _draw_force,
+        "strike": _draw_strike, "light": _draw_light, "propeller": _draw_propeller, "eye": _draw_eye,
+        "sound": _draw_sound}
+
+
 def _draw_view():
     context = bpy.context
     settings = context.scene.acpack
-    if not settings.show_gear and not settings.show_ground:
-        return
-    gears = gear_legs(context.scene)
-    if not gears:
-        return
-    plane = ground_plane([leg_state(g) for g in gears])
-    down = -plane[1] if plane else None
-    legs = [leg_state(g, down) for g in gears]
     gpu.state.blend_set("ALPHA")
-    if settings.show_ground and plane:
-        _draw_ground(plane)
+    if settings.show_gear or settings.show_ground:
+        gears = gear_legs(context.scene)
+        plane = ground_plane([leg_state(g) for g in gears]) if gears else None
+        if settings.show_ground and plane:
+            _draw_ground(plane)
+        gpu.state.depth_test_set("NONE")
+        if settings.show_gear:
+            down = -plane[1] if plane else None
+            for g in gears:
+                _draw_leg(leg_state(g, down), 2.0 if g.select_get() else 1.0)
     gpu.state.depth_test_set("NONE")
-    if settings.show_gear:
-        for leg in legs:
-            _draw_leg(leg, leg["obj"].select_get())
+    for kind in physics.KINDS:
+        if kind.id in DRAW and getattr(settings, kind.toggle):
+            for obj in physics.physics_objects(kind.id):
+                DRAW[kind.id](obj, 2.0 if obj.select_get() else 1.0)
     gpu.state.blend_set("NONE")
 
 
@@ -273,37 +462,86 @@ def _text(x, y, text, colour, size=12):
     blf.disable(font, blf.SHADOW)
 
 
+def label(obj):
+    """What a Physics object's label says: (where, first line, second line, colour)."""
+    kind = physics.kind_of(obj)
+    g = lambda key: physics.get(obj, key)  # noqa: E731
+    o = obj.matrix_world.translation
+    short = obj.name.partition(".")[2] or obj.name
+    if kind.id == "gear":
+        leg = leg_state(obj)
+        return (leg["centre"] + leg["z"] * leg["travel"], short,
+                f"travel {leg['travel']:.3f} · sag {leg['sag']:.3f} · tyre r {leg['radius']:.3f} m", TYRE)
+    if kind.id == "mass":
+        inertia = " ".join(f"{v:.0f}" for v in g("fm.inertia"))
+        return o, "Centre of mass", f"{g('fm.massKg'):.1f} kg · inertia {inertia} kg·m²", MASS
+    if kind.id == "surface":
+        return o, short, f"polar {g('fm.polar')} · incidence {g('fm.incidenceDeg'):.1f}°", SURFACE
+    if kind.id == "panel":
+        corners, station, _lift = panel_station(obj)
+        low, high = _local_box(obj)
+        scale = obj.matrix_world.to_scale()
+        chord, span = (high.x - low.x) * scale.x, (high.y - low.y) * scale.y
+        modulator = g("fm.modulator")
+        return (station, short, f"{chord:.2f} × {span:.2f} m" + (f" · {modulator}" if modulator else ""),
+                CONTROL if modulator else SURFACE)
+    if kind.id == "force":
+        x = obj.matrix_world.to_3x3().col[0].normalized()
+        return (o + x * FORCE_LENGTH_M, short, f"{g('fm.role')} · full scale {g('fm.fullScaleN'):.0f} N",
+                ROLE_COLOURS.get(g("fm.role"), TEXT))
+    if kind.id == "strike":
+        return o, short, g("fm.shape"), WARN
+    if kind.id == "light":
+        blink = g("fm.blink")
+        what = f"spot · reach {g('fm.attenuationM'):.0f} m" if g("fm.kind") == "spot" else "marker"
+        return o, short, what + (f" · {blink} {g('fm.cycleSeconds'):.1f} s" if blink else ""), \
+            tuple(min(1.0, c + 0.3) for c in g("fm.color"))
+    if kind.id == "propeller":
+        return o, "Propeller disc", f"{g('fm.joint') or 'no joint'} · r {g('fm.radiusM'):.3f} m · " \
+                                    f"blur from {g('fm.blurRpm'):.0f} rpm", PROPELLER
+    if kind.id == "eye":
+        return o, "Eye point", "", EYE
+    if kind.id == "sound":
+        mode = ("loop", "one-shot", "while changing")[int(g("snd.mode")) % 3]
+        falloff = g("snd.falloffM")
+        return o, short, f"{g('snd.channel')} · {mode} · " + (f"falloff {falloff:.0f} m" if falloff else "2D"), SOUND
+    return o, short, "", TEXT
+
+
 def _draw_pixel():
     context = bpy.context
     settings = context.scene.acpack
-    if not settings.show_labels or not (settings.show_gear or settings.show_ground):
-        return
-    gears = gear_legs(context.scene)
-    if not gears:
-        return
     region, rv3d = context.region, context.region_data
-    plane = ground_plane([leg_state(g) for g in gears])
-    if settings.show_gear:
-        for g in gears:
-            leg = leg_state(g, -plane[1] if plane else None)
-            at = location_3d_to_region_2d(region, rv3d, leg["centre"] + leg["z"] * leg["travel"])
-            if at is None:
+    if settings.show_labels:  # the selected objects' only: the others would pile up
+        for kind in physics.KINDS:
+            if not getattr(settings, kind.toggle):
                 continue
-            _text(at.x + 10, at.y + 4, g.name[5:], TYRE, 13)
-            _text(at.x + 10, at.y - 12, f"travel {leg['travel']:.3f} · sag {leg['sag']:.3f} · tyre r {leg['radius']:.3f} m",
-                  (0.9, 0.9, 0.9), 11)
+            for obj in physics.physics_objects(kind.id):
+                if not obj.select_get():
+                    continue
+                at, first, second, colour = label(obj)
+                xy = location_3d_to_region_2d(region, rv3d, at)
+                if xy is None:
+                    continue
+                _text(xy.x + 10, xy.y + 4, first, colour, 13)
+                if second:
+                    _text(xy.x + 10, xy.y - 12, second, TEXT, 11)
     if settings.show_ground:
-        y = region.height - 70
-        if plane is None:
-            _text(20, y, "Ground: needs three gear legs", WARN, 13)
+        gears = gear_legs(context.scene)
+        if not gears:
             return
-        _text(20, y, "On the ground: " + attitude_text(*attitude(plane[1])), GROUND, 13)
+        x, y = 60, region.height - 120  # under the view's own text
+        plane = ground_plane([leg_state(g) for g in gears])
+        if plane is None:
+            _text(x, y, "Ground: needs three gear legs", WARN, 13)
+            return
+        _text(x, y, "On the ground: " + attitude_text(*attitude(plane[1])), GROUND, 13)
         lowest = lowest_part(plane, [leg_state(g, -plane[1]) for g in gears])
         if lowest:
             name, h = lowest
-            colour = WARN if h < 0.05 else (0.9, 0.9, 0.9)
+            colour = WARN if h < 0.05 else TEXT
             what = "below the ground" if h < 0 else "above the ground"
-            _text(20, y - 18, f"Lowest part not at a wheel: {name}, {abs(h):.3f} m {what}", colour, 12)
+            _text(x, y - 18, f"Lowest part not at a wheel: {name}, {abs(h):.3f} m {what}", colour, 12)
 
 
 def _redraw(_self=None, context=None):
@@ -319,18 +557,13 @@ HANDLE_SNAP_M = 0.005  # with Ctrl held
 HANDLE_PRECISE = 0.1   # with Shift held
 
 
-def _active_gear():
+def _active():
+    """The active object when it is a Physics object whose kind has handles, shown."""
     obj = bpy.context.active_object
-    return obj if is_gear(obj) else None
-
-
-def set_field(obj, field, value, minimum=None):
-    """A gear leg's float field, rounded to 0.1 mm and kept above `minimum`; the tyre radius is also the empty's
-    display size."""
-    value = round(float(value), 4)
-    obj["fm." + field] = max(minimum, value) if minimum is not None else value
-    if field == "tireRadiusM":
-        obj.empty_display_size = obj["fm." + field]
+    kind = physics.kind_of(obj)
+    if kind is None or not kind.handles or not getattr(bpy.context.scene.acpack, kind.toggle):
+        return None, None
+    return obj, kind
 
 
 def axis_param(ray_origin, ray_direction, point, axis):
@@ -354,14 +587,15 @@ def drag_value(initial, t0, t, minimum, precise=False, snap=False):
     return max(minimum, value)
 
 
-class ACPACK_GT_gear_length(bpy.types.Gizmo):
-    """An arrow at the end of a leg's length (the strut's travel, the tyre's radius), dragged along it. Released, the
-    change is one undo step (Blender doesn't record gizmo drags); Esc or right-click puts the value back."""
-    bl_idname = "ACPACK_GT_gear_length"
-    __slots__ = ("field", "label", "minimum", "along", "origin", "axis", "initial", "t0")
+class ACPACK_GT_length(bpy.types.Gizmo):
+    """An arrow at the end of a length (a strut's travel, a tyre's radius, a glow, a falloff), dragged along it.
+    Released, the change is one undo step (Blender doesn't record gizmo drags); Esc or right-click puts it back."""
+    bl_idname = "ACPACK_GT_length"
+    __slots__ = ("handle", "origin", "axis", "initial", "t0")
 
     def setup(self):
         self.use_draw_modal = True
+        self.handle = None
 
     def draw(self, context):
         self.draw_preset_arrow(self.matrix_world, axis="POS_Z")
@@ -376,121 +610,77 @@ class ACPACK_GT_gear_length(bpy.types.Gizmo):
         return axis_param(origin, direction, self.origin, self.axis)
 
     def invoke(self, context, event):
-        obj = _active_gear()
-        if obj is None:
+        obj, _kind = _active()
+        if obj is None or self.handle is None:
             return {"CANCELLED"}
         frame = obj.matrix_world.normalized()
         self.origin = frame.translation.copy()
-        self.axis = (frame.to_3x3() @ self.along).normalized()
-        self.initial = float(_get(obj, self.field))
+        self.axis = (frame.to_3x3() @ self.handle.along).normalized()
+        self.initial = float(physics.get(obj, self.handle.key))
         self.t0 = self._t(context, event)
         return {"RUNNING_MODAL"} if self.t0 is not None else {"CANCELLED"}
 
     def modal(self, context, event, tweak):
-        obj = _active_gear()
+        obj, _kind = _active()
         t = self._t(context, event)
         if obj is not None and t is not None:
-            set_field(obj, self.field, drag_value(self.initial, self.t0, t, self.minimum,
-                                                  "PRECISE" in tweak, "SNAP" in tweak))
-            context.area.header_text_set(f"{obj.name[5:]} {self.label}: {_get(obj, self.field):.4f} m")
+            physics.set_value(obj, self.handle.key, drag_value(self.initial, self.t0, t, self.handle.minimum,
+                                                               "PRECISE" in tweak, "SNAP" in tweak))
+            context.area.header_text_set(
+                f"{obj.name} {self.handle.label}: {physics.get(obj, self.handle.key):.4f} m")
         return {"RUNNING_MODAL"}
 
     def exit(self, context, cancel):
         context.area.header_text_set(None)
-        obj = _active_gear()
+        obj, _kind = _active()
         if obj is None:
             return
         if cancel:
-            set_field(obj, self.field, self.initial)
-        elif abs(float(_get(obj, self.field)) - self.initial) > 1e-9:
-            bpy.ops.ed.undo_push(message=f"Gear leg {self.label}")
+            physics.set_value(obj, self.handle.key, self.initial)
+        elif abs(float(physics.get(obj, self.handle.key)) - self.initial) > 1e-9:
+            bpy.ops.ed.undo_push(message=f"{obj.name} {self.handle.label}")
 
 
-class ACPACK_GGT_gear_leg(bpy.types.GizmoGroup):
-    """Drag the active gear leg's travel (up its strut) and tyre radius (forward)"""
-    bl_idname = "ACPACK_GGT_gear_leg"
-    bl_label = "Gear Leg"
+class ACPACK_GGT_physics(bpy.types.GizmoGroup):
+    """Drag the active Physics object's lengths"""
+    bl_idname = "ACPACK_GGT_physics"
+    bl_label = "Physics Handles"
     bl_space_type = "VIEW_3D"
     bl_region_type = "WINDOW"
     bl_options = {"3D", "PERSISTENT"}
+    POOL = 2  # the most handles a kind has
 
     @classmethod
     def poll(cls, context):
-        return context.scene.acpack.show_gear and _active_gear() is not None
+        return _active()[0] is not None
 
     def setup(self, context):
-        self.travel = self._arrow(STRUT, "travelM", "travel", 0.0, Vector((0.0, 0.0, 1.0)))
-        self.radius = self._arrow(TYRE, "tireRadiusM", "tyre radius", 0.01, Vector((1.0, 0.0, 0.0)))
-
-    def _arrow(self, colour, field, label, minimum, along):
-        gz = self.gizmos.new(ACPACK_GT_gear_length.bl_idname)
-        gz.field, gz.label, gz.minimum, gz.along = field, label, minimum, along
-        gz.color = colour
-        gz.alpha = 0.7
-        gz.color_highlight = tuple(min(1.0, c + 0.25) for c in colour)
-        gz.alpha_highlight = 1.0
-        gz.scale_basis = 0.15
-        return gz
+        self.pool = []
+        for _ in range(self.POOL):
+            gz = self.gizmos.new(ACPACK_GT_length.bl_idname)
+            gz.alpha, gz.alpha_highlight, gz.scale_basis = 0.7, 1.0, 0.15
+            self.pool.append(gz)
 
     def draw_prepare(self, context):
-        obj = _active_gear()
+        obj, kind = _active()
         if obj is None:
             return
         frame = obj.matrix_world.normalized()
-        # each arrow at the end of its length: the top of the travel up the strut, the tyre's front
-        self.travel.matrix_basis = frame @ Matrix.Translation((0.0, 0.0, float(_get(obj, "travelM"))))
-        self.radius.matrix_basis = (frame @ Matrix.Translation((float(_get(obj, "tireRadiusM")), 0.0, 0.0))
-                                    @ Matrix.Rotation(math.radians(90.0), 4, "Y"))  # its Z turned onto local X
+        for i, gz in enumerate(self.pool):
+            handle = kind.handles[i] if i < len(kind.handles) else None
+            gz.hide = handle is None
+            if handle is None or gz.is_modal:
+                continue
+            gz.handle = handle
+            gz.color = handle.colour
+            gz.color_highlight = tuple(min(1.0, c + 0.25) for c in handle.colour)
+            # the arrow at the end of its length, pointing along it
+            along = handle.along.normalized()
+            turn = Vector((0.0, 0.0, 1.0)).rotation_difference(along).to_matrix().to_4x4()
+            gz.matrix_basis = frame @ Matrix.Translation(along * float(physics.get(obj, handle.key))) @ turn
 
 
-# Typed fields ---------------------------------------------------------------------------------------------------------
-
-def _prop(field, cast=float, minimum=None):
-    def get(self):
-        return cast(_get(self, field)) if is_gear(self) else cast(0)
-
-    def set_(self, value):
-        if not is_gear(self):
-            return
-        if cast is float:
-            set_field(self, field, value, minimum)
-        else:
-            self["fm." + field] = cast(value)
-    return get, set_
-
-
-def _steer_get(self):
-    return int(_get(self, "steer")) if is_gear(self) else 0
-
-
-def _steer_set(self, value):
-    if is_gear(self):
-        self["fm.steer"] = int(value)
-
-
-OBJECT_PROPS = {
-    "acpack_tire_radius": lambda: FloatProperty(name="Tyre radius", unit="LENGTH", precision=3, step=1,
-                                                get=_prop("tireRadiusM", float, 0.01)[0],
-                                                set=_prop("tireRadiusM", float, 0.01)[1]),
-    "acpack_travel": lambda: FloatProperty(name="Travel", unit="LENGTH", precision=3, step=1,
-                                           description="the strut's travel from full extension to full compression",
-                                           get=_prop("travelM", float, 0.0)[0], set=_prop("travelM", float, 0.0)[1]),
-    "acpack_static_sag": lambda: FloatProperty(name="Static sag", unit="LENGTH", precision=3, step=1,
-                                               description="the strut's compression at rest under the aircraft's weight",
-                                               get=_prop("staticSagM", float, 0.0)[0],
-                                               set=_prop("staticSagM", float, 0.0)[1]),
-    "acpack_damping": lambda: FloatProperty(name="Damping ratio", min=0.0, soft_max=2.0,
-                                            get=_prop("dampingRatio", float, 0.0)[0],
-                                            set=_prop("dampingRatio", float, 0.0)[1]),
-    "acpack_steer": lambda: EnumProperty(name="Steering", items=STEER_ITEMS, get=_steer_get, set=_steer_set),
-    "acpack_max_steer": lambda: FloatProperty(name="Max steer", subtype="NONE", precision=1, min=0.0, max=90.0,
-                                              get=_prop("maxSteerDeg", float, 0.0)[0],
-                                              set=_prop("maxSteerDeg", float, 0.0)[1]),
-    "acpack_brake": lambda: IntProperty(name="Brake channel", min=-1, max=7,
-                                        description="the brake channel this wheel answers, -1 for none",
-                                        get=_prop("brakeChannel", int)[0], set=_prop("brakeChannel", int)[1]),
-}
-
+# The panel ------------------------------------------------------------------------------------------------------------
 
 class ACPACK_PT_physics_display(bpy.types.Panel):
     bl_label = "Physics"
@@ -500,86 +690,50 @@ class ACPACK_PT_physics_display(bpy.types.Panel):
 
     def draw(self, context):
         settings = context.scene.acpack
-        row = self.layout.row(align=True)
-        row.prop(settings, "show_gear", toggle=True)
-        row.prop(settings, "show_ground", toggle=True)
-        row.prop(settings, "show_labels", toggle=True)
+        grid = self.layout.grid_flow(columns=4, even_columns=True, align=True)
+        for name in TOGGLES:
+            grid.prop(settings, name, toggle=True)
         obj = context.active_object
-        if is_gear(obj):
+        kind = physics.kind_of(obj)
+        if kind is not None:
             box = self.layout.box()
-            box.label(text=obj.name, icon="MESH_UVSPHERE")
+            box.label(text=f"{obj.name} ({kind.label})", icon=kind.icon)
             col = box.column(align=True)
-            for name in ("acpack_tire_radius", "acpack_travel", "acpack_static_sag", "acpack_damping"):
-                col.prop(obj, name)
-            col = box.column(align=True)
-            col.prop(obj, "acpack_steer")
-            if obj.acpack_steer != "0":
-                col.prop(obj, "acpack_max_steer")
-            col.prop(obj, "acpack_brake")
-        gears = gear_legs(context.scene)
-        plane = ground_plane([leg_state(g) for g in gears])
-        if plane:
-            col = self.layout.column(align=True)
-            col.label(text="On the ground: " + attitude_text(*attitude(plane[1])))
-            lowest = lowest_part(plane, [leg_state(g, -plane[1]) for g in gears])
-            if lowest:
-                col.label(text=f"Lowest other part: {lowest[0]}, {lowest[1]:.3f} m",
-                          icon="ERROR" if lowest[1] < 0.05 else "NONE")
+            for field in kind.fields:
+                if field.show is None or field.show(obj):
+                    col.prop(obj, field.prop)
+            if kind.id == "sound":
+                for key, what in (("snd.pitch", "Pitch"), ("snd.volume", "Volume")):
+                    pairs = list(obj.get(key, []))
+                    text = ", ".join(f"{pairs[i]:g}→{pairs[i + 1]:g}" for i in range(0, len(pairs) - 1, 2))
+                    box.label(text=f"{what}: {text or 'flat'}")
+            if kind.id == "panel":
+                low, high = _local_box(obj)
+                scale = obj.matrix_world.to_scale()
+                box.label(text=f"Chord {(high.x - low.x) * scale.x:.3f} m, span {(high.y - low.y) * scale.y:.3f} m "
+                               "(the box's size)")
+        if settings.show_ground:
+            gears = gear_legs(context.scene)
+            plane = ground_plane([leg_state(g) for g in gears])
+            if plane:
+                col = self.layout.column(align=True)
+                col.label(text="On the ground: " + attitude_text(*attitude(plane[1])))
+                lowest = lowest_part(plane, [leg_state(g, -plane[1]) for g in gears])
+                if lowest:
+                    col.label(text=f"Lowest other part: {lowest[0]}, {lowest[1]:.3f} m",
+                              icon="ERROR" if lowest[1] < 0.05 else "NONE")
 
 
-# Add > Aircraft Pack -------------------------------------------------------------------------------------------------
-
-class ACPACK_OT_add_gear_leg(bpy.types.Operator):
-    """Add a gear leg to Physics at the 3D cursor: its origin the fully extended wheel centre, Z up the strut"""
-    bl_idname = "acpack.add_gear_leg"
-    bl_label = "Gear Leg"
-    bl_options = {"REGISTER", "UNDO"}
-
-    leg: EnumProperty(name="Leg", items=[(n, n, "") for n in rig.LEGS] + [("Other", "Other", "")], default="MainL")
-    other: StringProperty(name="Name", default="Aux")
-
-    def execute(self, context):
-        name = "Gear." + (self.other if self.leg == "Other" else self.leg)
-        if name in bpy.data.objects:
-            self.report({"ERROR"}, f"{name} exists already")
-            return {"CANCELLED"}
-        physics = layout.ensure_collections(context.scene)["Physics"]
-        obj = bpy.data.objects.new(name, None)
-        obj.empty_display_type = "SPHERE"
-        obj.matrix_world = layout.frame(FORWARD, UP, context.scene.cursor.location)
-        for field, value in GEAR_DEFAULTS.items():
-            obj["fm." + field] = value
-        obj.empty_display_size = GEAR_DEFAULTS["tireRadiusM"]
-        physics.objects.link(obj)
-        for o in context.selected_objects:
-            o.select_set(False)
-        obj.select_set(True)
-        context.view_layer.objects.active = obj
-        return {"FINISHED"}
-
-
-class ACPACK_MT_add(bpy.types.Menu):
-    bl_idname = "ACPACK_MT_add"
-    bl_label = "Aircraft Pack"
-
-    def draw(self, context):
-        self.layout.operator_menu_enum(ACPACK_OT_add_gear_leg.bl_idname, "leg", text="Gear Leg", icon="MESH_UVSPHERE")
-
-
-def _add_menu(self, context):
-    self.layout.menu(ACPACK_MT_add.bl_idname, icon="OUTLINER_OB_EMPTY")
-
-
-CLASSES = (ACPACK_GT_gear_length, ACPACK_GGT_gear_leg, ACPACK_PT_physics_display, ACPACK_OT_add_gear_leg,
-           ACPACK_MT_add)
+# The show toggles, in the panel's order: the kinds' and the ground and labels
+TOGGLES = ("show_gear", "show_ground", "show_mass", "show_surfaces", "show_forces", "show_strikes", "show_lights",
+           "show_propeller", "show_eye", "show_sounds", "show_labels")
+CLASSES = (ACPACK_GT_length, ACPACK_GGT_physics, ACPACK_PT_physics_display)
 
 
 def register():
-    for name, make in OBJECT_PROPS.items():
-        setattr(bpy.types.Object, name, make())
+    physics.register()
     for cls in CLASSES:
         bpy.utils.register_class(cls)
-    bpy.types.VIEW3D_MT_add.append(_add_menu)
     _handles.append(bpy.types.SpaceView3D.draw_handler_add(_draw_view, (), "WINDOW", "POST_VIEW"))
     _handles.append(bpy.types.SpaceView3D.draw_handler_add(_draw_pixel, (), "WINDOW", "POST_PIXEL"))
     bpy.app.handlers.load_post.append(_on_load)
@@ -594,8 +748,6 @@ def unregister():
     invalidate()
     while _handles:
         bpy.types.SpaceView3D.draw_handler_remove(_handles.pop(), "WINDOW")
-    bpy.types.VIEW3D_MT_add.remove(_add_menu)
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
-    for name in OBJECT_PROPS:
-        delattr(bpy.types.Object, name)
+    physics.unregister()
