@@ -14,6 +14,7 @@ Every pack is exported from one Blender scene that follows this contract, whatev
 |---|---|
 | `pack.id` | the pack's id (formats.md §2); Prepare Scene sets the `.blend`'s name |
 | `pack.license` | the license the pack is published under (SPDX id); Prepare Scene sets `LicenseRef-KayoGames`, the FlightGear importer the license its upstream files combine to |
+| `pack.lodRatios` | Make LODs' levels: each level's share of `Exterior`'s triangles, numbers separated by spaces or commas, each below the one before; `0.5 0.25` when absent (§2.1) |
 | `pack.sdMaxPx` | the sd flavor's largest texture side, 1024 when absent; a texture set's own `sdSize` (§5.2) replaces it for that set's textures |
 
 ## 2. Collections
@@ -27,6 +28,17 @@ Every pack is exported from one Blender scene that follows this contract, whatev
 | `Reference` | anything else: source files, blueprints, notes | nothing |
 
 Inside `Exterior` and `Cockpit`, a **part group** is a child collection whose name starts with `Group.`, for example `Group.Wheelpants`. Variants show or hide whole groups (formats.md §2.2). A part outside any group is always shown.
+
+### 2.1 LODs
+
+`Exterior.LOD<n>` copies `Exterior` with fewer triangles, for the aircraft seen from afar. The add-on's **Make LODs** makes them from `Exterior` ([lods.py](../builder/blender/acpack_scene/lods.py)), after the unwrap and the joints, and again after any change to `Exterior`:
+
+- every object is copied, named with `.LOD<n>` added, with its parent, custom properties and hidden state; part groups become `Group.<name>.LOD<n>` (the pack lists them once, without the suffix); the joints are copied unchanged, so one rig drives every level;
+- every mesh keeps its materials and UVs, so the livery's textures fit every level, and is decimated (Blender's Decimate, Collapse, triangulated) to the level's ratio of its triangles, but never below 24 triangles or its own count when it has fewer;
+- the levels follow `pack.lodRatios` (`0.5 0.25` when absent); earlier `Exterior.LOD*` collections are replaced, so hand edits to a level are lost when it is made again;
+- the LOD collections are hidden in the viewport, so `Exterior` isn't drawn twice; the export shows them as it needs.
+
+`Cockpit` has no LODs: it is seen from inside.
 
 ## 3. Joints and Parts
 
@@ -99,6 +111,7 @@ textures/<livery>/
 
 - **Bake.High** is a collection anywhere in the scene, usually under `Reference`, holding high-poly meshes to bake from. The `_low` and `_high` suffixes are Painter's bake match by mesh name; they exist only in the FBX files, the scene's own names are unchanged.
 - **Base layers:** the sidecar's `baseImages` names, per texture set, the source look Unwrap for Painter baked for it. A new project gets each as a fill layer's base colour named `Base`, at the bottom of the default livery's layer group (the sidecar's `baseGroup`, `Livery.<default livery>`), itself at the bottom of the set's stack (by hand: a fill layer, UV projection, only Base Color active, the image as its source), so painting starts from the model as its source showed it. Only the base colour: roughness, metallic, normals and opacity are painted in Painter.
+- **Transparency:** Painter's default project has no Opacity channel, so a texture set with see-through parts (glass: windows, gauge covers, light covers) gets one added in its Texture Set Settings, and its opacity painted in each livery's group (a uniform fill to start; the source look's `Base` layer carries colour only). The export preset writes it into `_BaseColor`'s alpha, and Load Painter Textures blends the material, which the GLB keeps. Left opaque, glass hides what is behind it: the gauge faces under their covers, the view out.
 - **Liveries** are the scene property `painter.liveries` (names separated by spaces or commas; `default` when unset). The first is the default livery. Each livery is a root layer group `Livery.<livery>` in every texture set (the sidecar's `liveryGroups`), holding what only that livery shows; layers outside the `Livery.*` groups, such as rivets or grime, are shared by every livery. Painter exports one livery at a time into `textures/<livery>/` with the other `Livery.*` groups hidden. The prefix exists only in Painter: the folders and the pack keep the livery's own name, which is a safe folder name (letters, digits, `_`, `.`, `-`). Shared layers go above the `Livery.*` groups, since a livery's `Base` fill covers what is under it. A new livery: its name added to `painter.liveries`, then in Painter a livery's group duplicated (Duplicate, Ctrl+D, keeps its layers and strokes) and renamed `Livery.<name>`, and painted from there; each livery then exported into its own folder.
 - **Load Painter Textures** wires every material of the exported meshes, LOD copies included, to its files in `textures/<livery>/`: Base Color from `_BaseColor` (its alpha linked only when the image has transparency, the material then blended), Normal through a Normal Map node on the mesh's first UV map, Roughness and Metallic from `_ORM` through Separate Color, and the occlusion into a `glTF Material Output` group, where Blender's glTF exporter reads it. The rest of the node tree goes; the Principled BSDF keeps its other values (emission, IOR). A material without its `_BaseColor` file is left as it was. Folders of `textures/` that aren't liveries (`upstream`, the FlightGear textures) are reported, since the export would ship them as liveries.
 
@@ -130,13 +143,14 @@ The exporter refuses a scene with any error, and the add-on's Validate lists the
 - **Orientation:** `Gear.Nose` ahead of the mains (or `Gear.Tail` behind them), so the nose points towards −Y; `EyePoint` looking forward (a warning).
 - **Names:** unique even ignoring case, because Unreal's names ignore case.
 - **Transforms:** every exported mesh at scale 1 without shear.
-- **Joints:** a known `rig.kind`, a channel, a `rig.map` of at least two pairs with increasing inputs, and not left posed by the preview; a joint that moves no visible mesh is a warning.
+- **Joints:** a known `rig.kind`, a channel, a `rig.map` of at least two pairs with increasing inputs, and not left posed by the preview; a joint that moves no visible mesh is a warning. The joint, sign, physics and UV checks read `Exterior` and `Cockpit`; the LOD copies have their own check.
 - **Signs:** formats.md §3.3 on the scene's own joints at rest: the most-aft vertex under each surface joint, moved by its map at +1. A propeller that turns counter-clockwise seen from the cockpit is a warning, right only for a left-hand propeller.
 - **Modulators:** every `fm.modulator` is a `surface.*` channel that some joint uses.
 - **Gear:** every leg has `0 < fm.staticSagM < fm.travelM`.
 - **Weight:** `Force.Weight` within 1 cm of `CenterOfMass`.
 - **Symmetry:** in Physics, each `Panel`, `Gear`, `Light` or `Strike` named …L has its …R mirrored across the YZ plane within 2 cm, the L one on the port side (+X).
 - **UVs:** on the first UV map of every mesh with an image texture, inside 0..1 and without overlap within one texture set (material), measured on a 512 × 512 grid; meshes that name each other in `uv.shareWith` (names separated by spaces or commas) may overlap.
+- **LODs:** every object of an `Exterior.LOD<n>` is named as an `Exterior` object with `.LOD<n>` added, and every `Exterior` joint has its copy there with the same kind, channel, map, pivot and axis, so the rig drives every level alike. A level with no fewer triangles than the level before is a warning.
 - **Images:** every image a material uses is a file, not packed, directly in one `textures/<livery>/` folder beside the `.blend` (the default livery), and every other livery folder has the same file names.
 - **Sounds:** every `snd.source` that isn't `app:` exists in `sounds/` as a 16-bit PCM WAV, mono when it is attached to a point (`snd.falloffM` above 0), with a `.license.json` sidecar naming its license.
 - **Flight:** the `fm.*` text blocks parse; every table is well formed; the command axes are known, with `min` below `max`; every surface's polar is complete: its tables exist, or every analytic field is a number.
@@ -160,6 +174,7 @@ Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
 9. **Unwrap for Painter** merges the materials into the texture sets of `painter.sets.json` and gives each set one non-overlapping UV layout (§5.2), baking the source look onto it unless **Bake the source look** is off.
 10. **Send to Painter** writes the `painter/` folder (§5.1): the low and high FBX files, the export preset and `<id>.painter.json`. It warns about meshes without a UV map or a material.
 11. **Load Painter Textures** wires the materials to a livery's Painter textures (§5.1), by default the first of `painter.liveries`.
+12. **Make LODs** makes `Exterior.LOD1`, `Exterior.LOD2`… again from `Exterior` (§2.1), one level per ratio of `pack.lodRatios` (or the ratios typed in the operator, which it records there), replacing the earlier LOD collections.
 
 The panel also shows the scene's **Pack id** and **Pack license** once Prepare Scene has set them. `builder/blender/validate.py` runs the checks from the command line, and `builder/blender/export_pack.py` the export.
 

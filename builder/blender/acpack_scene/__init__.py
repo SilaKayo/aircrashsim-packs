@@ -13,7 +13,7 @@ import bmesh
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, PointerProperty,
                        StringProperty)
-from . import checks, export, layout, normalize, painter, rig, unwrap
+from . import checks, export, layout, lods, normalize, painter, rig, unwrap
 
 REPORT_TEXT = "acpack-validation.txt"
 _suspend_preview = False
@@ -302,6 +302,31 @@ class ACPACK_OT_export(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class ACPACK_OT_make_lods(bpy.types.Operator):
+    """Exterior copied into Exterior.LOD1, Exterior.LOD2... with fewer triangles, joints, parts and part groups
+    as in Exterior; the earlier LOD collections are replaced"""
+    bl_idname = "acpack.make_lods"
+    bl_label = "Make LODs"
+    bl_options = {"REGISTER", "UNDO"}
+
+    ratios: StringProperty(name="Ratios", default="",
+                           description="Each level's share of Exterior's triangles, such as 0.5 0.25; empty: the"
+                                       " scene's pack.lodRatios, else 0.5 0.25")
+
+    def execute(self, context):
+        try:
+            if self.ratios.strip():
+                context.scene[lods.RATIOS_PROP] = self.ratios.strip()
+            values = lods.ratios(context.scene)
+            result = lods.make_lods(context, values)
+        except lods.LodError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        levels = ", ".join(f"{r['collection']} {r['triangles']} triangles ({r['ratio']:g})" for r in result)
+        self.report({"INFO"}, f"Made from {result[0]['trianglesBefore']} triangles: {levels}")
+        return {"FINISHED"}
+
+
 class ACPACK_OT_unwrap_for_painter(bpy.types.Operator):
     """Group the materials into the texture sets of painter.sets.json, give each set one non-overlapping UV layout
     (the old UVs kept as the map Source), bake the source look onto it and merge each set's materials into one"""
@@ -446,12 +471,13 @@ class ACPACK_PT_panel(bpy.types.Panel):
         col.operator(ACPACK_OT_unwrap_for_painter.bl_idname, icon="UV")
         col.operator(ACPACK_OT_send_to_painter.bl_idname, icon="BRUSH_DATA")
         col.operator(ACPACK_OT_load_painter_textures.bl_idname, icon="TEXTURE")
+        col.operator(ACPACK_OT_make_lods.bl_idname, icon="MOD_DECIM")
 
 
 CLASSES = (AcpackChannel, AcpackSettings, ACPACK_OT_prepare_scene, ACPACK_OT_normalize, ACPACK_OT_pick_hinge,
            ACPACK_OT_make_joint, ACPACK_OT_set_map, ACPACK_OT_flip_sign, ACPACK_OT_preview_refresh,
            ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_OT_export, ACPACK_OT_unwrap_for_painter,
-           ACPACK_OT_send_to_painter, ACPACK_OT_load_painter_textures, ACPACK_PT_panel)
+           ACPACK_OT_send_to_painter, ACPACK_OT_load_painter_textures, ACPACK_OT_make_lods, ACPACK_PT_panel)
 
 
 def register():

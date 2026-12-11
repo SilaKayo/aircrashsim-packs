@@ -24,7 +24,7 @@ BUILDER = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BUILDER / "blender"))
 sys.path.insert(0, str(BUILDER))
 import acpack_scene  # noqa: E402
-from acpack_scene import checks, export, layout, licenses, normalize, painter, rig, unwrap  # noqa: E402
+from acpack_scene import checks, export, layout, licenses, lods, normalize, painter, rig, unwrap  # noqa: E402
 from acpack import binary, pack  # noqa: E402
 from acpack import licenses as builder_licenses  # noqa: E402
 
@@ -714,6 +714,74 @@ class UnwrapTest(Base):
             sidecar = json.loads(next((folder / "painter").glob("*.painter.json")).read_text(encoding="utf-8"))
             self.assertEqual(sidecar["textureSets"], ["Hull"])
             self.assertEqual(sidecar["baseImages"], {})
+
+
+class LodTest(Base):
+    def grid(self, name, collection, cuts=20, x=0.0):
+        """A flat (cuts x cuts) quad grid with UVs over 0..1: 2 * cuts * cuts triangles."""
+        vertices = [(x + i / cuts, j / cuts, 0.0) for j in range(cuts + 1) for i in range(cuts + 1)]
+        faces = [(j * (cuts + 1) + i, j * (cuts + 1) + i + 1, (j + 1) * (cuts + 1) + i + 1, (j + 1) * (cuts + 1) + i)
+                 for j in range(cuts) for i in range(cuts)]
+        obj = _mesh(name, vertices, faces, collection=collection)
+        layer = obj.data.uv_layers.new(name="UVMap")
+        for loop in obj.data.loops:
+            co = obj.data.vertices[loop.vertex_index].co
+            layer.data[loop.index].uv = (co.x - x, co.y)
+        return obj
+
+    def model(self):
+        self.prepared()
+        body = self.grid("Body", "Exterior")
+        part, joint = self.elevator()
+        group = bpy.data.collections.new("Group.Wheelpants")
+        bpy.data.collections["Exterior"].children.link(group)
+        self.grid("Wheelpant", group.name, cuts=8, x=2.0)
+        hidden = self.grid("Cover", "Exterior", cuts=2, x=4.0)
+        hidden.hide_set(True)
+        bpy.context.view_layer.update()
+        return body, part, joint
+
+    def test_levels_follow_exterior(self):
+        body, part, joint = self.model()
+        result = lods.make_lods(bpy.context, [0.5, 0.25])
+        self.assertEqual([r["collection"] for r in result], ["Exterior.LOD1", "Exterior.LOD2"])
+        self.assertEqual(result[0]["trianglesBefore"], 800 + 2 + 128 + 8)
+        lod1, lod2 = (bpy.data.objects[f"Body.LOD{n}"] for n in (1, 2))
+        self.assertLess(lods.triangles(lod1), 800 * 0.55)
+        self.assertLess(lods.triangles(lod2), lods.triangles(lod1))
+        self.assertEqual(lods.triangles(bpy.data.objects["Cover.LOD2"]), 8)  # below MIN_TRIANGLES: kept
+        self.assertEqual(lod1.data.uv_layers[0].name, "UVMap")
+        # The rig and the part groups as in Exterior
+        copy = bpy.data.objects[f"{joint.name}.LOD1"]
+        self.assertEqual(bpy.data.objects["Elevator.LOD1"].parent, copy)
+        self.assertEqual((copy["rig.channel"], list(copy["rig.map"])), (joint["rig.channel"], list(joint["rig.map"])))
+        self.assertAlmostEqual((copy.matrix_world.translation - joint.matrix_world.translation).length, 0.0)
+        self.assertIn("Group.Wheelpants.LOD1", bpy.data.collections["Exterior.LOD1"].children)
+        self.assertTrue(bpy.data.objects["Cover.LOD1"].hide_get())
+        self.assertEqual(export.part_groups(self.scene), ["Wheelpants"])
+        findings = checks.run(self.scene, None)
+        self.assertEqual([f for f in _errors(findings) if f["check"] in ("lods", "uvs", "joints", "names")], [])
+        self.assertEqual(len([j for j in export.joint_records(self.scene) if j["node"] == joint.name]), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            names = export.export_glb(bpy.context, bpy.data.collections["Exterior.LOD1"], Path(tmp) / "lod1.glb",
+                                      Path(tmp))
+            self.assertTrue({"Body", "Elevator", joint.name, "Wheelpant"} <= set(names))
+
+        # A changed joint is caught; made again, the levels follow Exterior and stale ones go
+        copy["rig.channel"] = "surface.rudder"
+        self.assertEqual(len(_errors(checks.run(self.scene, None), "lods")), 1)
+        self.scene[lods.RATIOS_PROP] = "0.3"
+        self.assertEqual(bpy.ops.acpack.make_lods(), {"FINISHED"})
+        self.assertEqual([c.name for c in lods.level_collections(self.scene)], ["Exterior.LOD1"])
+        self.assertNotIn("Body.LOD2", bpy.data.objects)
+        self.assertEqual(_errors(checks.run(self.scene, None), "lods"), [])
+
+    def test_bad_ratios(self):
+        self.model()
+        for text in ("0.25 0.5", "1.5", "half"):
+            self.scene[lods.RATIOS_PROP] = text
+            with self.assertRaises(lods.LodError):
+                lods.ratios(self.scene)
 
 
 if __name__ == "__main__":

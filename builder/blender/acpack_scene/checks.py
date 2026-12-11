@@ -15,7 +15,7 @@ from pathlib import Path
 import bpy
 from mathutils import Matrix, Vector
 
-from . import flightdata, licenses, rig
+from . import flightdata, licenses, lods, rig
 from .layout import exported_collections
 
 UV_GRID = 512  # UV overlap is measured on a grid of this many cells per side
@@ -433,17 +433,27 @@ def check_licenses(scene, objects, physics, blend_dir: Path, out: _Findings):
                 + ", ".join(changers[:10]))
 
 
+def check_lods(scene, out: _Findings):
+    """Every Exterior.LOD<n> a copy of Exterior: its objects named after Exterior's, every joint copied unchanged,
+    fewer triangles than the level before (lods.check)."""
+    for level, message, objects in lods.check(scene):
+        out.add("lods", level, message, objects)
+
+
 def run(scene, blend_dir) -> list:
     blend_dir = Path(blend_dir) if blend_dir else Path(".")
     out = _Findings()
     objects = _exported_objects(scene)
+    copies = lods.level_objects(scene)
+    main = [obj for obj in objects if obj.name not in copies]  # the LOD copies: check_lods
     physics = _physics(scene)
     check_scene(scene, objects, physics, out)
-    joints = check_joints(scene, objects, out)
+    joints = check_joints(scene, main, out)
     check_signs(joints, out)
     check_physics(physics, joints, out)
     check_flight(physics, out)
-    check_uvs(objects, out)
+    check_uvs(main, out)
+    check_lods(scene, out)
     check_images(objects, blend_dir, out)
     check_sounds(physics, blend_dir, out)
     check_licenses(scene, objects, physics, blend_dir, out)

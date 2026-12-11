@@ -24,7 +24,7 @@ from pathlib import Path
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
-from . import checks, flightdata, rig
+from . import checks, flightdata, lods, rig
 
 FORMAT_VERSION = 1
 SD_MAX_PX = 1024
@@ -98,7 +98,7 @@ def _lod_suffix(collection):
 def part_groups(scene):
     groups = set()
     for _stem, collection, _kind in glb_collections(scene):
-        groups.update(c.name[6:] for c in collection.children_recursive if c.name.startswith("Group."))
+        groups.update(lods.base_name(c.name)[6:] for c in collection.children_recursive if c.name.startswith("Group."))
     return sorted(groups)
 
 
