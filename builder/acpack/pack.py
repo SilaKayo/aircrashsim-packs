@@ -81,17 +81,54 @@ def build_from_blend(blend: Path, blender: str, info: dict, links: dict, staging
     blend = Path(blend).resolve()
     with tempfile.TemporaryDirectory() as work:
         content = Path(work) / "content"
-        result = subprocess.run([blender, "--background", str(blend), "--factory-startup", "--python-exit-code", "1",
-                                 "--python", str(EXPORT_SCRIPT), "--", "--out", str(content)],
-                                capture_output=True, text=True)
-        tail = "\n".join((result.stdout + result.stderr).strip().splitlines()[-30:])
-        if result.returncode != 0 or not (content / "pack-data.json").is_file():
-            raise PackError(f"the export failed:\n{tail}")
+        export_scene(blend, blender, content)
         return build_pack(content, info, links, staging, version, blend.parent)
 
 
+def export_scene(blend: Path, blender: str, content: Path):
+    """The scene's content exported by Blender in the background, with factory settings (blender/export_pack.py)."""
+    result = subprocess.run([blender, "--background", str(blend), "--factory-startup", "--python-exit-code", "1",
+                             "--python", str(EXPORT_SCRIPT), "--", "--out", str(content)],
+                            capture_output=True, text=True)
+    tail = "\n".join((result.stdout + result.stderr).strip().splitlines()[-30:])
+    if result.returncode != 0 or not (Path(content) / "pack-data.json").is_file():
+        raise PackError(f"the export failed:\n{tail}")
+
+
+def unpack_flavors(result: dict, out: Path) -> list:
+    """Each flavor ZIP of a built pack unzipped into <out>/<packId>/<flavor>/, replacing what was there: the folders
+    the app's development commands load (ac.PackSpawn, ac.PackReload)."""
+    import shutil
+    manifest, done = result["manifest"], []
+    for flavor, record in manifest["flavors"].items():
+        target = Path(out) / manifest["id"] / flavor
+        if target.exists():
+            if any(target.iterdir()) and not (target / "pack.json").is_file():
+                raise PackError(f"{target} isn't an unpacked flavor: not replacing it")
+            shutil.rmtree(target)
+        target.mkdir(parents=True)
+        with zipfile.ZipFile(Path(result["folder"]) / record["url"]) as archive:
+            archive.extractall(target)
+        done.append(target)
+    return done
+
+
+def dev_from_blend(blend: Path, blender: str, info: dict, links: dict, out: Path) -> dict:
+    """The development loop: the scene exported and packed in a temporary folder (no source archive, no version kept
+    in staging), its flavors unzipped into <out>/<packId>/<flavor>/ for the app to reload."""
+    import tempfile
+    blend = Path(blend).resolve()
+    with tempfile.TemporaryDirectory() as work:
+        content = Path(work) / "content"
+        export_scene(blend, blender, content)
+        result = build_pack(content, info, links, Path(work) / "staging", source=False)
+        result["unpacked"] = unpack_flavors(result, out)
+        return result
+
+
 def build_pack(content: Path, info: dict, links: dict, staging: Path, version: str = None,
-               source_dir: Path = None) -> dict:
+               source_dir: Path = None, source: bool = True) -> dict:
+    """`source` False leaves out source.zip whatever the license, for a pack that is never served (acpack dev)."""
     content, staging = Path(content), Path(staging)
     data = json.loads((content / "pack-data.json").read_text(encoding="utf-8"))
     if data.get("formatVersion") != FORMAT_VERSION:
@@ -117,7 +154,7 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
     copyleft = licenses.requires_source(license_id)
     if copyleft and not info.get("source"):
         raise PackError(f"{license_id} requires pack-info.json's source link")
-    if copyleft and source_dir is None:
+    if copyleft and source and source_dir is None:
         raise PackError(f"{license_id} requires the source: give the scene folder")
 
     version = version or version_now()
@@ -166,7 +203,7 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
         manifest["flavors"][flavor] = {"url": zip_path.name, "size": zip_path.stat().st_size,
                                        "sha256": sha256_file(zip_path)}
 
-    if copyleft:
+    if copyleft and source:
         source_dir = Path(source_dir)
         entries = [(f"{pack_id}/{p.relative_to(source_dir).as_posix()}", p) for p in sorted(source_dir.rglob("*"))
                    if p.is_file() and p.suffix not in SOURCE_SKIP]

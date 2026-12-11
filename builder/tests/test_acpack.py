@@ -392,6 +392,28 @@ class PackTest(unittest.TestCase):
         with self.assertRaises(pack.PackError):
             pack.build_pack(self.content, self.info, self.links, self.root / "staging", "2", self.scene)
 
+    def test_dev_unpack(self):
+        # The development loop's half after the export: no source archive, each flavor unzipped for the app
+        self.write()
+        result = pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", source=False)
+        self.assertNotIn("source.zip", [p.name for p in result["folder"].iterdir()])
+        out = self.root / "unpacked"
+        (out / "PLANE" / "sd").mkdir(parents=True)
+        (out / "PLANE" / "sd" / "pack.json").write_text("{}", encoding="utf-8")
+        (out / "PLANE" / "sd" / "stale.glb").write_bytes(b"old")
+        done = pack.unpack_flavors(result, out)
+        self.assertEqual([p.name for p in done], list(result["manifest"]["flavors"]))
+        sd = out / "PLANE" / "sd"
+        self.assertFalse((sd / "stale.glb").exists())
+        self.assertTrue((sd / "flight.bin").is_file())
+        self.assertEqual(json.loads((sd / "pack.json").read_text(encoding="utf-8"))["flavor"], "sd")
+        mine = self.root / "mine"
+        (mine / "PLANE" / "sd").mkdir(parents=True)
+        (mine / "PLANE" / "sd" / "notes.txt").write_text("mine", encoding="utf-8")
+        with self.assertRaises(pack.PackError):  # a folder that isn't an unpacked flavor is never replaced
+            pack.unpack_flavors(result, mine)
+        self.assertTrue((mine / "PLANE" / "sd" / "notes.txt").is_file())
+
     def test_gpl_pack(self):
         self.write()
         result = pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", self.scene)

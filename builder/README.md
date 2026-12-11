@@ -41,6 +41,14 @@ python -m acpack pack --content <export folder> --info ../aircraft/C172P/pack-in
 
 Both write `<staging>/aircraft/<packId>/<version>/`: `manifest.json`, the `sd` ZIP and, when the export wrote it, the `hd` ZIP (blender-scene.md §8), with `pack.json`, `rig.bin`, `flight.bin`, `COPYING` and `NOTICE.md`, and for a copyleft pack `source.zip`, the scene folder (without `.blend1` backups) with a SOURCE.md on rebuilding it. The version is the build time in UTC unless `--version` names it, and an existing version is never overwritten. The pack's license is combined from every file's (the upstream's, our own files', the export's) and must be the scene's `pack.license`; a copyleft pack needs pack-info.json's `source` and the scene folder (`--source`; `build` takes the `.blend`'s folder). `--links` is left out for a pack with no upstream, our own model.
 
+## Trying a scene in the app
+
+```
+python -m acpack dev --blend ../work/C172P/C172P.blend --blender <blender> --info ../aircraft/C172P/pack-info.json --links ../work/C172P/UPSTREAM-LINKS.json --out ../work/unpacked
+```
+
+- **dev** exports the saved scene and packs it as **build** does, in a temporary folder: no source archive, no version left in staging. It unzips each flavor into `<out>/<packId>/<flavor>/` (`../work/unpacked/C172P/sd/`), replacing the earlier one, and refuses a folder there that isn't an unpacked flavor. The app's development commands load that folder: `ac.PackSpawn <folder>` once, then `ac.PackReload` after each `dev`. Save the scene first: the export reads the `.blend` on disk. About 30 s for the C172P.
+
 ## The Blender add-on
 
 [blender/acpack_scene](blender/acpack_scene) is the Aircraft Pack Scene add-on, a Blender 4.2+ extension: Prepare Scene, Normalize Imported, Pick Hinge, Make Joint, Set Map, Flip Sign, the channel preview, Validate, Export Pack Content, Unwrap for Painter, Send to Painter and Load Painter Textures, in the 3D viewport's sidebar ([docs/blender-scene.md §7](../docs/blender-scene.md#7-the-add-on)). Package it and install the ZIP (Edit > Preferences > Get Extensions > Install from Disk):

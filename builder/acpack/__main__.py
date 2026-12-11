@@ -12,6 +12,7 @@
           [--version V] [--source SCENE-FOLDER]
   build   --blend SCENE.blend --blender PATH --info PACK-INFO.json [--links UPSTREAM-LINKS.json] --out STAGING
           [--version V]
+  dev     --blend SCENE.blend --blender PATH --info PACK-INFO.json [--links UPSTREAM-LINKS.json] --out UNPACKED
 """
 
 import argparse
@@ -84,6 +85,13 @@ def main(argv=None) -> int:
     build.add_argument("--out", required=True)
     build.add_argument("--version")
 
+    dev = commands.add_parser("dev", help="export and pack a scene, unzipped for the app's development commands")
+    dev.add_argument("--blend", required=True)
+    dev.add_argument("--blender", required=True)
+    dev.add_argument("--info", required=True)
+    dev.add_argument("--links")
+    dev.add_argument("--out", required=True, help="the flavors go to <out>/<packId>/<flavor>/")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "pin":
@@ -114,6 +122,15 @@ def main(argv=None) -> int:
             result = build_pack(Path(args.content), _load(args.info), _load(args.links) if args.links else None,
                                 Path(args.out), args.version, Path(args.source) if args.source else None)
             _print_pack(result)
+        elif args.command == "dev":
+            from .pack import dev_from_blend
+            result = dev_from_blend(Path(args.blend), args.blender, _load(args.info),
+                                    _load(args.links) if args.links else None, Path(args.out))
+            manifest = result["manifest"]
+            print(f"{manifest['id']} ({manifest['license']}): "
+                  + ", ".join(str(path) for path in result["unpacked"]) + "; in the app: ac.PackReload")
+            if result.get("hdSkipped"):
+                print(f"  no hd flavor: {result['hdSkipped']}")
         else:
             from .pack import build_from_blend
             result = build_from_blend(Path(args.blend), args.blender, _load(args.info),
