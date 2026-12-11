@@ -13,6 +13,7 @@ from pathlib import Path
 from acpack import binary, licenses, pack
 from acpack.__main__ import main
 from acpack.hashing import git_blob_id, sha256_bytes
+from acpack.ids import PackIdError, is_pack_id, require_pack_id, suggest_pack_id
 from acpack.notice import pack_license, render_notice
 from acpack.served import ServedError, build_served
 from acpack.upstream import PinError, build_upstream_links, file_licenses
@@ -76,6 +77,35 @@ class LicensesTest(unittest.TestCase):
         self.assertTrue(licenses.requires_source("CC-BY-SA-4.0"))
         self.assertFalse(licenses.requires_source("CC-BY-4.0"))
         self.assertFalse(licenses.requires_source(licenses.OWN_LICENSE))
+
+
+class PackIdTest(unittest.TestCase):
+    def test_rule(self):
+        for good in ("C172P", "B737_800", "a", "Seneca_II"):
+            self.assertTrue(is_pack_id(good), good)
+        for bad in ("", "737_800", "_C172P", "B737-800", "C172P ", "Cessna172é", None, 172):
+            self.assertFalse(is_pack_id(bad), bad)
+
+    def test_suggestion_from_an_upstream_name(self):
+        self.assertEqual(suggest_pack_id("c172p"), "C172P")
+        self.assertEqual(suggest_pack_id("737-800"), "737_800")
+        self.assertEqual(suggest_pack_id("  Citation--II "), "CITATION_II")
+        with self.assertRaisesRegex(PackIdError, "maker's letter in front, as in B737_800"):
+            require_pack_id("737-800", "pins.json's pack")
+        with self.assertRaisesRegex(PackIdError, "for example C172P"):
+            require_pack_id("c172p.v2", "pins.json's pack")
+        self.assertEqual(require_pack_id("B737_800", "x"), "B737_800")
+
+    def test_refused_wherever_it_enters(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = UpstreamRepo(Path(folder))
+            with self.assertRaisesRegex(PackIdError, "the pin spec's pack"):
+                build_upstream_links(dict(repo.spec(), pack="737-800"))
+            served = Path(folder) / "staging" / "aircraft" / "737-800" / "v1" / "manifest.json"
+            served.parent.mkdir(parents=True)
+            served.write_bytes(b"{}")
+            with self.assertRaisesRegex(ServedError, "not a pack id"):
+                build_served(Path(folder) / "staging", "index-1")
 
 
 class UpstreamLinksTest(unittest.TestCase):
@@ -387,6 +417,12 @@ class PackTest(unittest.TestCase):
         self.data["files"]["textures/default/skin.png"]["license"] = "GPL-2.0-only"
         self.write()
         with self.assertRaisesRegex(pack.PackError, "make the pack GPL-2.0-only"):
+            pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", self.scene)
+
+    def test_pack_id_must_be_one(self):
+        self.data["pack"] = self.info["id"] = "Plane-2"
+        self.write()
+        with self.assertRaisesRegex(PackIdError, "pack-data.json's pack"):
             pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", self.scene)
 
     def test_copyleft_needs_source(self):

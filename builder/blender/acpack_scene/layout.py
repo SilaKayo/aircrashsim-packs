@@ -9,6 +9,7 @@ acpack/flightgear/plan.py writes them.
 
 import json
 import math
+import re
 from pathlib import Path
 
 import bpy
@@ -24,6 +25,19 @@ EXPORTED = ("Exterior", "Cockpit")
 FORWARD = Vector((0.0, -1.0, 0.0))  # the nose points towards -Y
 UP = Vector((0.0, 0.0, 1.0))
 PORT = Vector((1.0, 0.0, 0.0))
+
+
+# A pack id (docs/formats.md §2), as the builder's acpack/ids.py has it: the add-on is installed without the builder.
+PACK_ID_PATTERN = r"[A-Za-z][A-Za-z0-9_]*"
+
+
+def is_pack_id(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(PACK_ID_PATTERN, value) is not None
+
+
+def suggest_pack_id(name: str) -> str:
+    """A file or folder name as a pack id: upper case, every run of other characters one _ (c172p → C172P)."""
+    return re.sub(r"[^A-Za-z0-9]+", "_", name or "").strip("_").upper()
 
 
 def frame(x_axis, z_hint, origin) -> Matrix:
@@ -224,7 +238,7 @@ def prepare_scene(scene) -> list:
         from .flightdata import default_axes
         bpy.data.texts.new("fm.axes.json").write(json.dumps(default_axes({}), indent=2) + "\n")
     if not scene.get("pack.id"):
-        scene["pack.id"] = Path(bpy.data.filepath).stem if bpy.data.filepath else "Aircraft"
+        scene["pack.id"] = suggest_pack_id(Path(bpy.data.filepath).stem) if bpy.data.filepath else "Aircraft"
     for obj in list(scene.collection.objects):
         collections["Exterior"].objects.link(obj)
         scene.collection.objects.unlink(obj)

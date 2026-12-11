@@ -101,9 +101,10 @@ def pin_upstream(entry: dict) -> dict:
 
 
 def build_upstream_links(spec: dict) -> dict:
+    from .ids import require_pack_id
     return {
         "formatVersion": FORMAT_VERSION,
-        "pack": spec["pack"],
+        "pack": require_pack_id(spec.get("pack"), "the pin spec's pack"),
         "upstreams": [pin_upstream(entry) for entry in spec["upstreams"]],
     }
 

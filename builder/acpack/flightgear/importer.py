@@ -22,6 +22,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from ..ids import require_pack_id, suggest_pack_id
 from ..licenses import combine
 from ..upstream import build_upstream_links, write_json
 from .aero import derive_flight, stall_speeds
@@ -64,11 +65,21 @@ def fetch(pins: dict, into: Path) -> Path:
     return into
 
 
+def pack_id_of(pins: dict) -> str:
+    """The pack's id: pins.json's pack, else the upstream's folder name made one (c172p → C172P). A name that can't
+    be one (737-800) is refused with what to put in pins.json's pack (B737_800); the upstream keeps its name."""
+    if pins.get("pack"):
+        return require_pack_id(pins["pack"], "pins.json's pack")
+    name = pins["upstreams"][0].get("name", "")
+    return require_pack_id(suggest_pack_id(name), f"no pack in pins.json; the upstream's name {name!r} gives")
+
+
 def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_path: Path = None,
                blender: str = None) -> dict:
     aircraft_dir = Path(aircraft_dir).resolve()
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    pack_id = pack_id_of(pins)
     upstream = pins["upstreams"][0]
     head = _git(aircraft_dir, "rev-parse", "HEAD")
     if head != upstream["commit"]:
@@ -156,7 +167,7 @@ def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_pa
 
     # Pin exactly what was read.
     used = sorted(p for p in used if not Path(p).is_absolute())
-    spec = {"pack": pins["pack"], "upstreams": [dict(upstream, dir=str(aircraft_dir), paths=used)]}
+    spec = {"pack": pack_id, "upstreams": [dict(upstream, dir=str(aircraft_dir), paths=used)]}
     links = build_upstream_links(spec)
     if links_path is not None:
         write_json(links, Path(links_path))
@@ -174,7 +185,7 @@ def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_pa
     params.update(flight["params"])
     plan = {
         "formatVersion": FORMAT_VERSION,
-        "pack": pins["pack"],
+        "pack": pack_id,
         "upstream": {"repo": upstream["repo"], "commit": upstream["commit"]},
         "license": pack_license,
         "textLicense": upstream["license"],
@@ -188,7 +199,7 @@ def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_pa
     write_json(plan, out / "scene-plan.json")
 
     report = {
-        "pack": pins["pack"], "upstream": plan["upstream"], "counts": counts,
+        "pack": pack_id, "upstream": plan["upstream"], "counts": counts,
         "files": {"pinned": len(used), "textures": len(by_name), "sounds": len(sounds)},
         "layoutNotes": layout["notes"],
         "flightNotes": flight["notes"],
@@ -200,7 +211,7 @@ def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_pa
     write_json(report, out / "import-report.json")
 
     if blender:
-        blend = out / f"{pins['pack']}.blend"
+        blend = out / f"{pack_id}.blend"
         result = subprocess.run([blender, "--background", "--factory-startup", "--python-exit-code", "1",
                                  "--python", str(BUILD_SCRIPT), "--", str(out / "scene-plan.json"), str(blend)],
                                 capture_output=True, text=True)

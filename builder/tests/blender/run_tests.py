@@ -161,6 +161,23 @@ class RigTest(Base):
         self.assertEqual(rig.default_map("rotate", "surface.flaps"), [0.0, 0.0, 1.0, 20.0])
 
 
+class PackIdTest(Base):
+    def test_rule_agrees_with_the_builder(self):
+        from acpack import ids
+        self.assertEqual(layout.PACK_ID_PATTERN, ids.PACK_ID_PATTERN)
+        for name in ("c172p", "737-800", "Citation--II"):
+            self.assertEqual(layout.suggest_pack_id(name), ids.suggest_pack_id(name))
+
+    def test_checked(self):
+        scene = self.prepared()
+        self.assertEqual(scene["pack.id"], "Aircraft")  # an unsaved .blend
+        self.assertFalse([f for f in checks.run(scene, None) if f["check"] == "packId"])
+        scene["pack.id"] = "737-800"
+        found = [f for f in _errors(checks.run(scene, None), "packId")]
+        self.assertEqual(len(found), 1)
+        self.assertIn("B737_800", found[0]["message"])
+
+
 class PhysicsTest(Base):
     def test_symmetry_gear_and_weight(self):
         self.prepared()

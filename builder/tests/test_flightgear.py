@@ -11,6 +11,8 @@ from pathlib import Path
 from acpack.flightgear.ac3d import AcError, parse_ac
 from acpack.flightgear.aero import derive_flight, stall_speeds
 from acpack.flightgear.channels import Rule, channel_for
+from acpack.flightgear.importer import pack_id_of
+from acpack.ids import PackIdError
 from acpack.flightgear.jsbsim import Jsbsim
 from acpack.flightgear.layout import build_layout
 from acpack.flightgear.model import FlightGearModel, _interp, fg_to_blender, rotate_about
@@ -235,6 +237,18 @@ class PropsTest(unittest.TestCase):
         self.assertEqual(defaulted, {"sim/missing"})  # a missing property reads 0, and is reported
         with self.assertRaises(Undecided):
             evaluate(condition({"expression": [("value", "1")]}), state)
+
+
+class PackIdTest(unittest.TestCase):
+    def test_from_pins(self):
+        self.assertEqual(pack_id_of({"pack": "C172P", "upstreams": [{"name": "c172p"}]}), "C172P")
+        # no pack: the upstream's folder name made one, pins.json keeping that name for the upstream
+        self.assertEqual(pack_id_of({"upstreams": [{"name": "c172p"}]}), "C172P")
+        with self.assertRaisesRegex(PackIdError, "B737_800"):
+            pack_id_of({"upstreams": [{"name": "737-800"}]})
+        self.assertEqual(pack_id_of({"pack": "B737_800", "upstreams": [{"name": "737-800"}]}), "B737_800")
+        with self.assertRaisesRegex(PackIdError, "pins.json's pack"):
+            pack_id_of({"pack": "737-800", "upstreams": [{"name": "737-800"}]})
 
 
 class ChannelsTest(unittest.TestCase):

@@ -16,7 +16,7 @@ import bpy
 from mathutils import Matrix, Vector
 
 from . import flightdata, licenses, lods, rig
-from .layout import exported_collections
+from .layout import exported_collections, is_pack_id, suggest_pack_id
 
 UV_GRID = 512  # UV overlap is measured on a grid of this many cells per side
 UV_MIN_CELLS = 4  # fewer overlapping cells than this between two meshes are packing noise
@@ -59,6 +59,12 @@ def check_scene(scene, objects, physics, out: _Findings):
     for name in ("Exterior", "Physics"):
         if name not in scene.collection.children:
             out.add("collections", "error", f"no {name} collection")
+    pack_id = scene.get("pack.id")
+    if pack_id is not None and not is_pack_id(pack_id):
+        hint = suggest_pack_id(str(pack_id))
+        hint = f"put the maker's letter in front, as in B{hint}" if hint[:1].isdigit() else f"for example {hint}"
+        out.add("packId", "error", f"pack.id {pack_id!r} is not a pack id (letters, digits and _, starting with a "
+                                   f"letter); {hint}")
     names = {}
     for obj in scene.objects:
         names.setdefault(obj.name.lower(), []).append(obj.name)

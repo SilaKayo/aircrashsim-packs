@@ -21,6 +21,7 @@ from pathlib import Path
 from . import FORMAT_VERSION, licenses
 from .binary import flight_bin, rig_bin
 from .hashing import sha256_bytes, sha256_file
+from .ids import require_pack_id
 from .notice import render_notice
 
 FLAVORS = ("sd", "hd")  # sd in every pack; hd only when the export wrote it (pack-data.json's flavors)
@@ -95,7 +96,7 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
     data = json.loads((content / "pack-data.json").read_text(encoding="utf-8"))
     if data.get("formatVersion") != FORMAT_VERSION:
         raise PackError(f"pack-data.json format {data.get('formatVersion')}, this builder writes {FORMAT_VERSION}")
-    pack_id = data["pack"]
+    pack_id = require_pack_id(data.get("pack"), "pack-data.json's pack")
     flavors = [f for f in FLAVORS if f in data.get("flavors", FLAVORS)]
     if "sd" not in flavors:
         raise PackError("every pack has the sd flavor: pack-data.json's flavors lack it")

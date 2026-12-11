@@ -67,7 +67,7 @@ Hidden parts go to the `Reference` collection with `fg.hidden` saying why: a fal
 
 Object names are FlightGear's, made unique even ignoring case (a second `base` beside `Base` becomes `base.1`), as the checks require.
 
-Every object, image and text block the importer makes carries `src.license`: a mesh the license of the `.ac` file it came from, an image its texture file's, the text blocks the upstream's. Per-file licenses come from `pins.json`'s `files`; any other file has its upstream's license. The scene's `pack.license` is what all the upstream files used combine to (formats.md §6.4), and `pack.id` is the pack's id.
+Every object, image and text block the importer makes carries `src.license`: a mesh the license of the `.ac` file it came from, an image its texture file's, the text blocks the upstream's. Per-file licenses come from `pins.json`'s `files`; any other file has its upstream's license. The scene's `pack.license` is what all the upstream files used combine to (formats.md §6.4), and `pack.id` is the pack's id: `pins.json`'s `pack`, else the upstream's name in capitals with `_` for anything but letters and digits; the import stops when that isn't a pack id (formats.md §2).
 
 ## 3. The Layout
 

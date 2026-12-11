@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import FORMAT_VERSION
 from .hashing import sha256_file
+from .ids import is_pack_id
 
 PACK_TYPES = ("aircraft", "airport")
 
@@ -26,6 +27,8 @@ def build_served(root: Path, release: str) -> dict:
         parts = relative.split("/")
         if len(parts) < 4 or parts[0] not in PACK_TYPES:
             raise ServedError(f"{relative}: not under <type>/<packId>/<version>/ (types: {', '.join(PACK_TYPES)})")
+        if not is_pack_id(parts[1]):
+            raise ServedError(f"{relative}: {parts[1]!r} is not a pack id (letters, digits and _, starting with a letter)")
         files.append({
             "path": relative,
             "size": path.stat().st_size,

@@ -28,6 +28,8 @@ aircraft/<packId>/<version>/
   source.zip             published packs only: the source archive of this version
 ```
 
+A **pack id** is letters, digits and `_`, starting with a letter (`C172P`, `B737_800`): it is the CDN folder, the manifest's `id`, the ZIPs' names and the aircraft's id in the app, where it also becomes an enum value and part of text keys. Pinning, the importer, the scene's checks, packing and `SERVED.json` refuse anything else. An upstream keeps its own name in `pins.json` (§6.1).
+
 The two flavors hold the same files except the textures. **sd** is in every pack; **hd** is left out when the pack's scene turns it off or when none of its textures is larger than its sd copy, since hd would then repeat sd (blender-scene.md §8). The app downloads one flavor per pack: sd on iOS and Android, and on Windows and macOS hd when the manifest lists it, otherwise sd.
 
 The ZIPs are written with their entries sorted by path and fixed timestamps (1980-01-01), so the same content always gives the same bytes.
@@ -358,6 +360,7 @@ The builder writes the generated files with `python -m acpack` (see [builder/REA
 }
 ```
 
+- **`pack`**: the pack's id (§2). The importer makes one from the upstream's `name` when it is left out (`c172p` gives `C172P`); a name that can't give one (`737-800` gives `737_800`, which starts with a digit) needs it set: `B737_800`.
 - **`paths`**: Git paths at the commit, with `*` and `?` wildcards. A pattern that matches nothing is an error.
 - **`files`**: per-file `license` (SPDX id, or a `LicenseRef-` for a license the upstream names without a version), `author`, `source` and `licenseNote`, taken from the upstream's Thanks, AUTHORS or README. A path not at the commit is an error.
 - **`commit`**: optional; the local clone's `HEAD` otherwise. A local clone is passed with `--clone <name>=<dir>`, so no machine path is committed.

@@ -12,7 +12,7 @@ Every pack is exported from one Blender scene that follows this contract, whatev
 
 | Property | Meaning |
 |---|---|
-| `pack.id` | the pack's id (formats.md §2); Prepare Scene sets the `.blend`'s name |
+| `pack.id` | the pack's id (formats.md §2: letters, digits and `_`, starting with a letter); Prepare Scene sets the `.blend`'s name in capitals with `_` for anything but letters and digits |
 | `pack.license` | the license the pack is published under (SPDX id); Prepare Scene sets `LicenseRef-KayoGames`, the FlightGear importer the license its upstream files combine to |
 | `pack.lodRatios` | Make LODs' levels: each level's share of `Exterior`'s triangles, numbers separated by spaces or commas, each below the one before; `0.5 0.25` when absent (§2.1) |
 | `pack.hd` | off (`0`) for a pack with the sd flavor only; on when absent, though the export still leaves hd out when no texture is larger than its sd copy (§8) |
@@ -159,7 +159,7 @@ Folders of `textures/` that no exported mesh uses any more (a FlightGear import'
 
 The exporter refuses a scene with any error, and the add-on's Validate lists the same findings ([checks.py](../builder/blender/acpack_scene/checks.py)). Warnings are for a person to look at.
 
-- **Scene:** metric units at scale 1.0; the `Exterior` and `Physics` collections; `CenterOfMass`, `Force.Weight`, `EyePoint` and at least one `Gear.*`.
+- **Scene:** metric units at scale 1.0; the `Exterior` and `Physics` collections; `pack.id` a pack id; `CenterOfMass`, `Force.Weight`, `EyePoint` and at least one `Gear.*`.
 - **Orientation:** `Gear.Nose` ahead of the mains (or `Gear.Tail` behind them), so the nose points towards −Y; `EyePoint` looking forward (a warning).
 - **Names:** unique even ignoring case, because Unreal's names ignore case.
 - **Transforms:** every exported mesh at scale 1 without shear.
