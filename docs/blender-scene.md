@@ -75,6 +75,8 @@ The layout of our per-surface flight model, placed on the aircraft like the mesh
 
 Empties whose local X carries a meaning (joints, forces, lights, the eye point) are drawn as arrows, which label X: Blender's single arrow points along Z.
 
+**Gear legs and the ground in the viewport.** The add-on draws each visible `Gear.<Name>` as what it means, in the 3D viewport only (nothing is an object, exported or rendered): the tyre at full extension (faint) and at its static sag (bright), in the wheel's plane; the strut's travel up local Z with its end ticks; the static sag on the strut; the contact point; and a label with the leg's name, travel, sag and tyre radius. With three legs or more it draws the ground through their static contact points, as a translucent plane with a 1 m grid, and states the attitude the aircraft rests at (pitch nose up or down, roll right or left wing down) and the `Exterior` mesh nearest the ground that isn't at a wheel (its lowest point further than 1.5 tyre radii from every contact point), with its height above the ground, in red under 5 cm. A gear leg whose fields are missing takes the defaults of a new one: tyre radius 0.2 m (or the empty's display size), travel 0.15 m, static sag 0.05 m, damping ratio 0.5, locked steering, no brake.
+
 **Sounds** (formats.md §4.4) are `Sound.<Name>` empties at their attach point, with `snd.source` (a file in the `sounds/` folder beside the `.blend`, or `app:<id>`), `snd.channel`, `snd.mode`, `snd.trigger`, `snd.pitch` and `snd.volume` (input, output pair lists) and `snd.falloffM`. Each sound file has a sidecar `<file>.license.json` with its SPDX id, author and source URL, which the exporter copies into `pack.json` and `NOTICE.md`.
 
 Tables, parameters and command axes (formats.md §4.2 and §4.3) aren't objects. They live as JSON text blocks in the `.blend`, which the FlightGear importer fills and a person then edits; Prepare Scene creates them empty, with the command axes at the app's defaults:
@@ -176,6 +178,16 @@ Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
 10. **Send to Painter** writes the `painter/` folder (§5.1): the low and high FBX files, the export preset and `<id>.painter.json`. It warns about meshes without a UV map or a material.
 11. **Load Painter Textures** wires the materials to a livery's Painter textures (§5.1), by default the first of `painter.liveries`.
 12. **Make LODs** makes `Exterior.LOD1`, `Exterior.LOD2`… again from `Exterior` (§2.1), one level per ratio of `pack.lodRatios` (or the ratios typed in the operator, which it records there), replacing the earlier LOD collections.
+
+The **Physics** panel, in the same tab, holds the viewport drawing of §4 and the gear legs' fields:
+
+- **Gear**, **Ground** and **Labels** turn the drawing of the legs, of the ground and of the labels on or off.
+- With a gear leg active, its fields typed: **Tyre radius**, **Travel**, **Static sag** (in the scene's length unit), **Damping ratio**, **Steering** (Locked, Steered by the rudder pedals, or Castor), **Max steer** (when steered or castoring) and **Brake channel** (−1 for none). They read and write the leg's `fm.*` properties, lengths rounded to 0.1 mm; the tyre radius is also the empty's display size.
+- The attitude on the ground and the lowest part not at a wheel, as drawn.
+
+Two handles sit on the active gear leg: an arrow at the top of its travel, dragged up or down the strut, and one at the tyre's front, dragged along local X for the radius. Shift drags finely, Ctrl on a 5 mm step; Esc or a right-click puts the value back. Each drag is one undo step.
+
+**Add > Aircraft Pack > Gear Leg** adds a leg to `Physics` at the 3D cursor, named after the leg chosen (Nose, MainL, MainR, Tail, or another name), local X forward and Z up, with the default fields; a name already used is refused.
 
 The panel also shows the scene's **Pack id** and **Pack license** once Prepare Scene has set them. `builder/blender/validate.py` runs the checks from the command line, and `builder/blender/export_pack.py` the export.
 

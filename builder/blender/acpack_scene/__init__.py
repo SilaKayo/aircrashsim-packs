@@ -13,7 +13,7 @@ import bmesh
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, PointerProperty,
                        StringProperty)
-from . import checks, export, layout, lods, normalize, painter, rig, unwrap
+from . import checks, export, layout, lods, normalize, overlays, painter, rig, unwrap
 
 REPORT_TEXT = "acpack-validation.txt"
 _suspend_preview = False
@@ -36,6 +36,12 @@ class AcpackChannel(bpy.types.PropertyGroup):
 class AcpackSettings(bpy.types.PropertyGroup):
     channels: CollectionProperty(type=AcpackChannel)
     validation: StringProperty(name="Last validation", default="")
+    show_gear: BoolProperty(name="Gear", default=True, update=overlays._redraw,
+                            description="Draw the gear legs: tyres, strut travel, static sag, contact points")
+    show_ground: BoolProperty(name="Ground", default=True, update=overlays._redraw,
+                              description="Draw the ground through the static contact points, with the attitude")
+    show_labels: BoolProperty(name="Labels", default=True, update=overlays._redraw,
+                              description="Name and size labels in the viewport")
 
 
 KIND_ITEMS = [(k, k.capitalize(), f"{k} about or along the joint's local X") for k in rig.KINDS]
@@ -484,9 +490,11 @@ def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.acpack = PointerProperty(type=AcpackSettings)
+    overlays.register()
 
 
 def unregister():
+    overlays.unregister()
     del bpy.types.Scene.acpack
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

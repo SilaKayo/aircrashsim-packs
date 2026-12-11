@@ -24,7 +24,8 @@ BUILDER = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BUILDER / "blender"))
 sys.path.insert(0, str(BUILDER))
 import acpack_scene  # noqa: E402
-from acpack_scene import checks, export, layout, licenses, lods, normalize, painter, rig, unwrap  # noqa: E402
+from acpack_scene import (checks, export, layout, licenses, lods, normalize, overlays, painter, rig,  # noqa: E402
+                          unwrap)
 from acpack import binary, pack  # noqa: E402
 from acpack import licenses as builder_licenses  # noqa: E402
 
@@ -801,6 +802,147 @@ class LodTest(Base):
             self.scene[lods.RATIOS_PROP] = text
             with self.assertRaises(lods.LodError):
                 lods.ratios(self.scene)
+
+
+class OverlaysTest(Base):
+    """The gear legs and the ground drawn in the viewport (overlays.py): their geometry, fields and handles."""
+
+    def setUp(self):
+        super().setUp()
+        overlays.invalidate()
+        self.prepared()
+        self.clear()
+
+    def clear(self):
+        """No gear legs (Prepare Scene adds stubs)."""
+        for obj in [o for o in bpy.data.collections["Physics"].all_objects if overlays.is_gear(o)]:
+            bpy.data.objects.remove(obj)
+
+    def leg(self, name, at, radius=0.2, sag=0.05):
+        bpy.context.scene.cursor.location = at
+        self.assertEqual(bpy.ops.acpack.add_gear_leg(leg="Other", other=name), {"FINISHED"})
+        obj = bpy.data.objects["Gear." + name]
+        obj.acpack_tire_radius = radius
+        obj.acpack_static_sag = sag
+        return obj
+
+    def tricycle(self, nose_drop=0.0, left_drop=0.0):
+        """Nose 2 m ahead of the mains (2.5 m wheelbase), mains 2 m apart; a drop lowers that wheel."""
+        return [self.leg("Nose", (0.0, -2.0, -nose_drop)), self.leg("MainL", (1.0, 0.5, -left_drop)),
+                self.leg("MainR", (-1.0, 0.5, 0.0))]
+
+    def test_add_gear_leg(self):
+        bpy.context.scene.cursor.location = (0.5, -1.0, 0.3)
+        self.assertEqual(bpy.ops.acpack.add_gear_leg(leg="Nose"), {"FINISHED"})
+        obj = bpy.data.objects["Gear.Nose"]
+        self.assertIn(obj.name, bpy.data.collections["Physics"].objects)
+        self.assertEqual(bpy.context.view_layer.objects.active, obj)
+        self.assertEqual({f: obj["fm." + f] for f in overlays.GEAR_DEFAULTS}, overlays.GEAR_DEFAULTS)
+        self.assertAlmostEqual(obj.empty_display_size, overlays.GEAR_DEFAULTS["tireRadiusM"])
+        m = obj.matrix_world
+        self.assertAlmostEqual((m.translation - Vector((0.5, -1.0, 0.3))).length, 0.0, places=6)
+        self.assertAlmostEqual((m.to_3x3() @ Vector((1, 0, 0)) - overlays.FORWARD).length, 0.0, places=6)
+        self.assertAlmostEqual((m.to_3x3() @ Vector((0, 0, 1)) - overlays.UP).length, 0.0, places=6)
+        with self.assertRaises(RuntimeError):  # exists already: reported as an error
+            bpy.ops.acpack.add_gear_leg(leg="Nose")
+        self.assertEqual(len([o for o in bpy.data.objects if o.name.startswith("Gear.Nose")]), 1)
+
+    def test_typed_fields(self):
+        obj = self.leg("Nose", (0, 0, 0))
+        obj.acpack_tire_radius = 0.2
+        self.assertEqual(obj["fm.tireRadiusM"], 0.2)  # rounded, not 0.20000000298 from the float property
+        self.assertAlmostEqual(obj.empty_display_size, 0.2, places=6)
+        obj.acpack_tire_radius = 0.001
+        self.assertEqual(obj["fm.tireRadiusM"], 0.01)
+        obj.acpack_travel = -1.0
+        self.assertEqual(obj["fm.travelM"], 0.0)
+        obj.acpack_steer = "1"
+        obj.acpack_max_steer = 30.0
+        obj.acpack_brake = 1
+        self.assertEqual((obj["fm.steer"], obj["fm.maxSteerDeg"], obj["fm.brakeChannel"]), (1, 30.0, 1))
+        self.assertEqual(obj.acpack_steer, "1")
+        del obj["fm.tireRadiusM"]
+        obj.empty_display_size = 0.31
+        self.assertAlmostEqual(obj.acpack_tire_radius, 0.31, places=6)  # no field: the display size
+        other = bpy.data.objects.new("Force.Thrust", None)
+        other.acpack_travel = 0.5
+        self.assertNotIn("fm.travelM", other)
+        self.assertEqual(other.acpack_travel, 0.0)
+
+    def test_leg_state(self):
+        obj = self.leg("Nose", (0.0, -2.0, 1.0), radius=0.25, sag=0.1)
+        obj["fm.travelM"] = 0.3
+        state = overlays.leg_state(obj)
+        self.assertAlmostEqual((state["static"] - Vector((0.0, -2.0, 1.1))).length, 0.0, places=6)
+        self.assertAlmostEqual((state["contact"] - Vector((0.0, -2.0, 0.85))).length, 0.0, places=6)
+        self.assertAlmostEqual(state["travel"], 0.3)
+        tilted = overlays.leg_state(obj, Vector((0.0, 1.0, -1.0)))
+        self.assertAlmostEqual((tilted["contact"] - tilted["static"]).length, 0.25, places=6)
+
+    def test_ground_and_attitude(self):
+        legs = [overlays.leg_state(g) for g in self.tricycle()]
+        point, normal = overlays.ground_plane(legs)
+        self.assertAlmostEqual((normal - overlays.UP).length, 0.0, places=6)
+        self.assertAlmostEqual(point.z, -0.15, places=6)  # sag 0.05 up, radius 0.2 down
+        self.assertEqual(overlays.attitude_text(*overlays.attitude(normal)), "level, wings level")
+        self.assertIsNone(overlays.ground_plane(legs[:2]))
+
+        # the nose wheel 10 cm lower: the aircraft rests nose up, by atan(0.1 / 2.5)
+        self.clear()
+        legs = [overlays.leg_state(g) for g in self.tricycle(nose_drop=0.1)]
+        pitch, roll = overlays.attitude(overlays.ground_plane(legs)[1])
+        self.assertAlmostEqual(pitch, math.degrees(math.atan(0.1 / 2.5)), places=3)
+        self.assertAlmostEqual(roll, 0.0, places=6)
+        self.assertEqual(overlays.attitude_text(pitch, roll), "2.3° nose up, wings level")
+        # the left main 10 cm lower: the left side lifted, the right wing down by atan(0.1 / 2)
+        self.clear()
+        legs = [overlays.leg_state(g) for g in self.tricycle(left_drop=0.1)]
+        pitch, roll = overlays.attitude(overlays.ground_plane(legs)[1])
+        self.assertAlmostEqual(roll, math.degrees(math.atan(0.1 / 2.0)), places=3)
+        self.assertIn("right wing down", overlays.attitude_text(pitch, roll))
+
+    def test_gear_legs_and_lowest_part(self):
+        gears = self.tricycle()
+        hidden = self.leg("Tail", (0.0, 6.0, 0.5))
+        hidden.hide_set(True)
+        self.assertEqual(sorted(g.name for g in overlays.gear_legs(self.scene)),
+                         ["Gear.MainL", "Gear.MainR", "Gear.Nose"])
+        # a belly antenna 0.4 m above the ground (at z = -0.15), and a wheel fairing at the left main's contact
+        _mesh("Antenna", [(0, -1, 0.25), (0.1, -1, 0.25), (0.1, -0.9, 0.3)], [(0, 1, 2)])
+        _mesh("Fairing", [(1.0, 0.5, -0.1), (1.1, 0.5, 0.2), (1.0, 0.6, 0.2)], [(0, 1, 2)])
+        bpy.context.view_layer.update()
+        legs = [overlays.leg_state(g) for g in gears]
+        plane = overlays.ground_plane(legs)
+        name, height = overlays.lowest_part(plane, legs)
+        self.assertEqual(name, "Antenna")
+        self.assertAlmostEqual(height, 0.4, places=5)
+        # the antenna lowered below the ground: a changed mesh is read again
+        antenna = bpy.data.objects["Antenna"]
+        antenna.data.vertices[0].co.z = -0.25
+        antenna.data.update()
+        bpy.context.view_layer.update()
+        name, height = overlays.lowest_part(plane, legs)
+        self.assertEqual(name, "Antenna")
+        self.assertAlmostEqual(height, -0.1, places=5)
+
+    def test_handle_drag(self):
+        # looking down from above at a leg whose travel runs up Z: the ray closest to the axis at z = 0.4
+        t = overlays.axis_param(Vector((0.0, 1.0, 0.4)), Vector((0.0, -1.0, 0.0)), Vector((0.0, 0.0, 0.0)),
+                                Vector((0.0, 0.0, 1.0)))
+        self.assertAlmostEqual(t, 0.4)
+        self.assertIsNone(overlays.axis_param(Vector((0, 0, 5)), Vector((0, 0, -1)), Vector((0, 0, 0)),
+                                              Vector((0, 0, 1))))
+        self.assertAlmostEqual(overlays.drag_value(0.15, 0.1, 0.3, 0.0), 0.35)
+        self.assertAlmostEqual(overlays.drag_value(0.15, 0.1, 0.3, 0.0, precise=True), 0.17)
+        self.assertAlmostEqual(overlays.drag_value(0.15, 0.1, 0.312, 0.0, snap=True), 0.36)
+        self.assertEqual(overlays.drag_value(0.15, 0.3, 0.0, 0.01), 0.01)
+
+    def test_registered(self):
+        for cls in overlays.CLASSES:
+            self.assertIn("bl_rna", cls.__dict__, cls.__name__)  # given to a class when registered
+        self.assertIn(overlays._on_depsgraph, bpy.app.handlers.depsgraph_update_post)
+        settings = self.scene.acpack
+        self.assertTrue(settings.show_gear and settings.show_ground and settings.show_labels)
 
 
 if __name__ == "__main__":
