@@ -264,6 +264,11 @@ def add_layout(builder: PlanBuilder, layout: dict, sounds: list):
     builder.add("EyePoint", "Physics", _blender_matrix(FORWARD, UP, fg_to_blender(eye["position"])), {},
                 display="ARROWS", size=0.3)
 
+    for seat in layout.get("seats", []):
+        builder.add(f"Point.{seat['name']}", "Physics", _blender_matrix(FORWARD, UP, fg_to_blender(seat["position"])),
+                    {"point.kind": "Seat", "point.role": seat["role"], "fg.model": seat["path"]},
+                    display="ARROWS", size=0.15)
+
     for sound in sounds:
         position = fg_to_blender(sound["position"]) if sound["position"] else (0.0, 0.0, 0.0)
         builder.add(f"Sound.{sound['name']}", "Physics", _blender_matrix(FORWARD, UP, position), {

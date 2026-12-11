@@ -181,6 +181,28 @@ def check_physics(physics, joints, out: _Findings):
             out.add("symmetry", "error", f"{name} and {right.name} don't mirror across the YZ plane", [name, right.name])
 
 
+POINT_KINDS = ("Seat", "Grip", "Foot", "Camera", "Attach")
+
+
+def check_points(scene, physics, out: _Findings):
+    """Key points: a known kind; a grip or foot names a Seat point; the parent a point follows is exported."""
+    points = {o.name[6:]: o for o in physics if o.name.startswith("Point.") and o.type == "EMPTY"}
+    exported = {o.name for c in exported_collections(scene) for o in c.objects}
+    for name, obj in points.items():
+        kind = obj.get("point.kind", "Attach")
+        if kind not in POINT_KINDS:
+            out.add("points", "error", f"{obj.name}: point.kind {kind!r} is not one of {', '.join(POINT_KINDS)}",
+                    [obj.name])
+        if kind in ("Grip", "Foot"):
+            seat = points.get(str(obj.get("point.seat", "")))
+            if seat is None or seat.get("point.kind") != "Seat":
+                out.add("points", "error", f"{obj.name}: point.seat {obj.get('point.seat', '')!r} names no Seat point",
+                        [obj.name])
+        if obj.parent is not None and obj.parent.name not in exported:
+            out.add("points", "warning", f"{obj.name} is parented to {obj.parent.name}, which isn't exported: "
+                                         "at runtime it follows the aircraft, not that part", [obj.name])
+
+
 def _material_images(material):
     if material is None or not material.use_nodes:
         return []
@@ -452,6 +474,7 @@ def run(scene, blend_dir) -> list:
     check_signs(joints, out)
     check_physics(physics, joints, out)
     check_flight(physics, out)
+    check_points(scene, physics, out)
     check_uvs(main, out)
     check_lods(scene, out)
     check_images(objects, blend_dir, out)

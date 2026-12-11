@@ -78,6 +78,7 @@ The `Physics` collection is pre-placed from JSBSim (structural points minus the 
 - **Propeller:** the config's `engine`; hub at the thruster, radius from the propeller file, the visible joint on `engine.propellerRpm`.
 - **Forces:** Weight at the centre of mass, Thrust at the hub, Drag at JSBSim's AERORP.
 - **Eye point:** FlightGear's first view, else JSBSim's EYEPOINT.
+- **Seats:** a `Point.<Name>` Seat for every submodel of the model file that is an occupant (its name or path says pilot, passenger, crew or human), where the model places it, even when the occupant's own file isn't in the upstream; the role is copilot for a name with copilot, pilot for pilot, else passenger. The occupant's mesh isn't imported: the app seats its own characters.
 - **Lights:** every `<light>`; a spot narrower than 85° stays a spot, the rest become markers; names with strobe or beacon blink.
 - **Surfaces:** the wing at AERORP and the control surfaces' mean height, from the root (the flaps' inboard edge, or `wingRootM`) to the tip, split into inner panels (flaps) and outer panels (ailerons) at the ailerons' inboard edge; the stabilizer and fin from the bounds of their meshes (`surfaceMeshes`) and moving parts, chord = JSBSim area / span.
 

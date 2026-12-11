@@ -7,6 +7,7 @@ from the records the Blender exporter puts in pack-data.json (already in the pac
 import struct
 
 MAJOR, MINOR = 1, 0
+FLIGHT_MINOR = 1  # 1: the PNTS chunk (key points)
 KINDS = ("rotate", "translate", "spin")
 POLAR_FIELDS = ("liftSlopePerDeg", "zeroLiftAlphaDeg", "stallAlphaDeg", "postStallLiftFraction", "postStallWidthDeg",
                 "profileCd", "postStallCd", "oswald", "cm0")
@@ -77,11 +78,11 @@ class Writer:
         return b"".join(self.parts)
 
 
-def container(magic: bytes, chunks) -> bytes:
+def container(magic: bytes, chunks, minor=MINOR) -> bytes:
     out = Writer()
     out.parts.append(magic)
     out.u16(MAJOR)
-    out.u16(MINOR)
+    out.u16(minor)
     out.u32(len(chunks))
     for chunk_id, data in chunks:
         if len(chunk_id) != 4:
@@ -266,6 +267,18 @@ def _sound(w, s):
     w.f32(s["falloffM"])
 
 
+def _point(w, p):
+    w.string(p["name"])
+    w.string(p["kind"])
+    w.string(p["node"])
+    w.vec3(p["origin"])
+    w.quat(p["rotation"])
+    w.string(p.get("role", ""))
+    w.string(p.get("side", ""))
+    w.string(p.get("seat", ""))
+    w.items(p.get("tags", []), lambda w2, tag: w2.string(tag))
+
+
 def flight_bin(flight: dict) -> bytes:
     chunks = [(b"MASS", _chunk(_mass, flight["mass"])),
               (b"SURF", _chunk(lambda w, v: w.items(v, _surface), flight["surfaces"])),
@@ -279,8 +292,9 @@ def flight_bin(flight: dict) -> bytes:
                (b"TABL", _chunk(lambda w, v: w.items(sorted(v.items()), _table), flight["tables"])),
                (b"PARM", _chunk(lambda w, v: w.items(sorted(v.items()), _param), flight["params"])),
                (b"AXES", _chunk(lambda w, v: w.items(list(v.items()), _axis), flight["axes"])),
-               (b"SNDS", _chunk(lambda w, v: w.items(v, _sound), flight["sounds"]))]
-    return container(b"ACFL", chunks)
+               (b"SNDS", _chunk(lambda w, v: w.items(v, _sound), flight["sounds"])),
+               (b"PNTS", _chunk(lambda w, v: w.items(v, _point), flight.get("points", [])))]
+    return container(b"ACFL", chunks, FLIGHT_MINOR)
 
 
 # Reading, for checks and tests ----------------------------------------------------------------------------------------
@@ -346,3 +360,16 @@ def read_joints(data: bytes) -> list:
     if not r.done():
         raise ValueError("JNTS: bytes left after the joints")
     return joints
+
+
+def read_points(data: bytes) -> list:
+    r = Reader(data)
+    points = []
+    for _ in range(r.u32()):
+        point = {"name": r.string(), "kind": r.string(), "node": r.string(), "origin": r.vec3(),
+                 "rotation": list(r.raw("4f")), "role": r.string(), "side": r.string(), "seat": r.string()}
+        point["tags"] = [r.string() for _ in range(r.u32())]
+        points.append(point)
+    if not r.done():
+        raise ValueError("PNTS: bytes left after the points")
+    return points

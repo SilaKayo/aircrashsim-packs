@@ -20,6 +20,7 @@ Coordinates are FlightGear's aircraft frame (x aft, y right, z up, metres) until
 
 import fnmatch
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -80,6 +81,14 @@ def _unit(v):
     if length < 1e-12:
         raise ValueError("zero-length axis")
     return tuple(x / length for x in v)
+
+
+OCCUPANT = re.compile(r"pilot|passenger|crew|human", re.IGNORECASE)
+
+
+def is_occupant(name: str, path: str) -> bool:
+    """A <model> that seats a person: its name or path says pilot, copilot, passenger, crew or human."""
+    return bool(OCCUPANT.search(name or "") or OCCUPANT.search(path or ""))
 
 
 def fg_to_blender(p):
@@ -172,6 +181,7 @@ class FlightGearModel:
         self._ac_cache = {}
         self.state = None
         self.root = None
+        self.occupants = []  # the submodels that seat a person: {"name", "path", "position"} in the aircraft frame
 
     # Loading -------------------------------------------------------------------------------------------------------
 
@@ -239,6 +249,11 @@ class FlightGearModel:
         for sub in tree.all("model"):
             sub_name = sub.text("name")
             sub_path_name = sub.text("path")
+            if is_occupant(sub_name, sub_path_name):
+                # Recorded even when the person's model is missing or excluded: only where it sits is needed
+                place = mat_mul(matrix, offsets_matrix(sub.find("offsets")))
+                self.occupants.append({"name": sub_name or Path(sub_path_name).stem, "path": sub_path_name,
+                                       "position": tuple(mat_point(place, (0.0, 0.0, 0.0)))})
             sub_path = self._resolve(sub_path_name, path.parent) if sub_path_name else None
             if sub_path is None:
                 self.report["missing"].append({"model": sub_path_name or "(no path)", "from": relative,

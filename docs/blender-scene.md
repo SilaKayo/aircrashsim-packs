@@ -72,8 +72,9 @@ The layout of our per-surface flight model, placed on the aircraft like the mesh
 | `Light.<Name>` | empty, arrows | the lens; local X is a spot's beam | `fm.kind`, `fm.color`, `fm.strength`, `fm.blink`, `fm.cycleSeconds`, and the marker or spot fields |
 | `PropellerDisc` | circle empty | centred on the hub, display size = propeller radius; Blender draws the circle in the local XZ plane, so local Y is the shaft axis (the scene's own axes for a straight shaft) | `fm.joint` (the spinning joint), `fm.blurRpm`, `fm.radiusM` |
 | `EyePoint` | empty, arrows | the pilot's eye; local X looks forward | — |
+| `Point.<Name>` | empty, arrows | a key point (formats.md §4.1): local X is the way it faces; parented to an `Exterior` or `Cockpit` object to move with it | `point.kind` (`Seat`, `Grip`, `Foot`, `Camera`, `Attach`), `point.role` for a seat, `point.side` and `point.seat` for a grip or foot, `point.tags` |
 
-Empties whose local X carries a meaning (joints, forces, lights, the eye point) are drawn as arrows, which label X: Blender's single arrow points along Z.
+Empties whose local X carries a meaning (joints, forces, lights, the eye point, key points) are drawn as arrows, which label X: Blender's single arrow points along Z.
 
 **In the viewport.** The add-on draws the Physics objects as what they mean, in the 3D viewport only (nothing it draws is an object, exported or rendered), each kind with its own toggle (§7):
 
@@ -87,6 +88,7 @@ Empties whose local X carries a meaning (joints, forces, lights, the eye point) 
 - **Propeller disc**: the disc, translucent, and the shaft.
 - **Eye point**: a view cone along local X (60° wide, 16:9).
 - **Sounds**: a marker, and the falloff sphere of a selected sound.
+- **Key points**: an arrow along local X coloured by kind, a seat's pan as a circle, and a line from each grip or foot to its seat.
 
 The selected objects get a label: the name, and the sizes and fields that matter for the kind (a gear leg's travel, sag and tyre radius; a panel's chord, span and modulator; a sound's channel, mode and falloff…).
 
@@ -171,6 +173,7 @@ The exporter refuses a scene with any error, and the add-on's Validate lists the
 - **LODs:** every object of an `Exterior.LOD<n>` is named as an `Exterior` object with `.LOD<n>` added, and every `Exterior` joint has its copy there with the same kind, channel, map, pivot and axis, so the rig drives every level alike. A level with no fewer triangles than the level before is a warning.
 - **Images:** every image a material uses is a file, not packed, directly in one `textures/<livery>/` folder beside the `.blend` (the default livery), and every other livery folder has the same file names.
 - **Sounds:** every `snd.source` that isn't `app:` exists in `sounds/` as a 16-bit PCM WAV, mono when it is attached to a point (`snd.falloffM` above 0), with a `.license.json` sidecar naming its license.
+- **Points:** every key point's `point.kind` is known, and a grip's or foot's `point.seat` names a Seat point; a point parented to an object that isn't exported is a warning (it follows the aircraft, not that object).
 - **Flight:** the `fm.*` text blocks parse; every table is well formed; the command axes are known, with `min` below `max`; every surface's polar is complete: its tables exist, or every analytic field is a number.
 - **Handbook** (a warning): the stall speeds the tables give at the centre of mass's `fm.massKg`, sea level, clean and with full flaps, within 5 % of `poh.stallCleanKcas` and `poh.stallFullFlapsKcas` when those are set.
 - **Licenses:** the scene has a `pack.license`. A pack under our own license holds nothing tagged GPL. A GPL pack's tags combine (formats.md §6.4) to exactly its license: a GPL-2.0-only part makes a GPL-2.0-or-later pack GPL-2.0-only, and GPL-2.0-only with GPL-3.0 can't be combined at all.
@@ -193,17 +196,18 @@ Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
 10. **Send to Painter** writes the `painter/` folder (§5.1): the low and high FBX files, the export preset and `<id>.painter.json`. It warns about meshes without a UV map or a material.
 11. **Load Painter Textures** wires the materials to a livery's Painter textures (§5.1), by default the first of `painter.liveries`.
 12. **Make LODs** makes `Exterior.LOD1`, `Exterior.LOD2`… again from `Exterior` (§2.1), one level per ratio of `pack.lodRatios` (or the ratios typed in the operator, which it records there), replacing the earlier LOD collections.
+13. **Export for iClone** writes `iclone/<id>-iclone.fbx` beside the `.blend`: the visible `Exterior` and `Cockpit` meshes with their textures embedded, and a pyramid `Marker.<Point>` pointing along local X at every Seat, Grip and Foot point (0.25 m for a seat, 0.12 m for a hand or foot), for posing a character on the places the app seats it. The markers exist only in the file; it is a working copy, never part of the pack.
 
 The **Physics** panel, in the same tab, holds the viewport drawing of §4 and the active Physics object's fields:
 
-- **Gear**, **Ground**, **Mass**, **Surfaces**, **Forces**, **Strikes**, **Lights**, **Propeller**, **Eye** and **Sounds** turn each kind's drawing on or off, **Labels** the labels.
-- With a Physics object active, its kind's fields typed: lengths in the scene's length unit, lists as menus (a gear leg's steering, a force's role, a light's kind, a strike shape's shape, a sound's mode), colours as colour fields, and names searched from what the scene has (a surface's polar from the table pairs of `fm.tables.json`, a panel's modulator from the `surface.*` channels, the propeller disc's joint from the spin joints, a sound's channel and source file, a light's blink curve). Fields that don't apply are hidden: a spot's cone for a marker, the analytic polar's parameters for a surface on tables, a sound's trigger unless it is a one-shot. They read and write the object's `fm.*` and `snd.*` properties, lengths rounded to 0.1 mm; the tyre radius and the propeller's radius are also the empty's display size.
+- **Gear**, **Ground**, **Mass**, **Surfaces**, **Forces**, **Strikes**, **Lights**, **Propeller**, **Eye**, **Sounds** and **Points** turn each kind's drawing on or off, **Labels** the labels.
+- With a Physics object active, its kind's fields typed: lengths in the scene's length unit, lists as menus (a gear leg's steering, a force's role, a light's kind, a strike shape's shape, a sound's mode), colours as colour fields, and names searched from what the scene has (a surface's polar from the table pairs of `fm.tables.json`, a panel's modulator from the `surface.*` channels, the propeller disc's joint from the spin joints, a sound's channel and source file, a light's blink curve, a grip's or foot's seat from the Seat points). Fields that don't apply are hidden: a spot's cone for a marker, the analytic polar's parameters for a surface on tables, a sound's trigger unless it is a one-shot. They read and write the object's `fm.*` and `snd.*` properties, lengths rounded to 0.1 mm; the tyre radius and the propeller's radius are also the empty's display size.
 - A panel's chord and span (its box's size) and a sound's pitch and volume maps, shown.
 - The attitude on the ground and the lowest part not at a wheel, as drawn.
 
 Handles sit on the active object for the lengths that matter: a gear leg's travel (an arrow at its top, dragged up or down the strut) and tyre radius (at the tyre's front, along local X), a marker light's glow size, the propeller disc's radius and a sound's falloff. Shift drags finely, Ctrl on a 5 mm step; Esc or a right-click puts the value back. Each drag is one undo step.
 
-**Add > Aircraft Pack** adds a Physics object at the 3D cursor, with its kind's default fields: a **Centre of Mass**, **Propeller Disc** or **Eye Point** when the scene has none; a **Surface** (Wing, Stabilizer, or Fin rolled with its Z to starboard); a **Panel** under the active surface, in its axes; a **Force** (Weight down, Thrust forward, Drag aft, with its role); a **Gear Leg** (Nose steered, MainL and MainR on brake channels 0 and 1, Tail); a **Strike Shape** box (a capsule for the Propeller); a **Light** (the navigation lights NavLeft red and NavRight green pointing outboard, Tail, a Beacon and two strobes blinking, Landing and Taxi spots); a **Sound**. **Other…** asks for a name of one's own. A name already used is refused.
+**Add > Aircraft Pack** adds a Physics object at the 3D cursor, with its kind's default fields: a **Centre of Mass**, **Propeller Disc** or **Eye Point** when the scene has none; a **Surface** (Wing, Stabilizer, or Fin rolled with its Z to starboard); a **Panel** under the active surface, in its axes; a **Force** (Weight down, Thrust forward, Drag aft, with its role); a **Gear Leg** (Nose steered, MainL and MainR on brake channels 0 and 1, Tail); a **Strike Shape** box (a capsule for the Propeller); a **Light** (the navigation lights NavLeft red and NavRight green pointing outboard, Tail, a Beacon and two strobes blinking, Landing and Taxi spots); a **Sound**; a **Key Point** (seats Pilot, Copilot and Passenger, the pilot's hands and feet on the Pilot seat, a Camera). **Other…** asks for a name of one's own. A name already used is refused.
 
 The panel also shows the scene's **Pack id** and **Pack license** once Prepare Scene has set them. `builder/blender/validate.py` runs the checks from the command line, and `builder/blender/export_pack.py` the export.
 

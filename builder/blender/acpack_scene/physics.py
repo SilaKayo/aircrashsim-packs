@@ -98,6 +98,18 @@ def _search_sounds(self, context, text):
     return sorted(p.name for p in folder.glob("*.wav") if text.lower() in p.name.lower())
 
 
+def _search_seats(self, context, text):
+    return sorted(o.name[6:] for o in physics_objects("point", visible=False)
+                  if o.get("point.kind") == "Seat" and text.lower() in o.name.lower())
+
+
+POINT_KINDS = (("Seat", "Seat", "where a character sits: its origin the character's root as posed"),
+               ("Grip", "Grip", "where a seated character's hand goes, for the runtime IK"),
+               ("Foot", "Foot", "where a seated character's foot goes, for the runtime IK"),
+               ("Camera", "Camera", "a camera target"),
+               ("Attach", "Attach", "a free attach point"))
+
+
 def _is_spot(obj):
     return obj.get("fm.kind", "marker") == "spot"
 
@@ -185,6 +197,15 @@ FIELDS = {f.key: f for f in (
                                                (2, "While changing", "while the channel changes"))),
     Field("snd.trigger", "Trigger", show=lambda o: int(o.get("snd.mode", 0)) == 1),
     Field("snd.falloffM", "Falloff", unit="LENGTH", minimum=0.0, description="0: heard only in the aircraft"),
+    # Key points
+    Field("point.kind", "Kind", "enum", "Attach", items=POINT_KINDS),
+    Field("point.role", "Role", "enum", "pilot", items=("pilot", "copilot", "passenger"),
+          show=lambda o: o.get("point.kind") == "Seat"),
+    Field("point.side", "Side", "enum", "L", items=(("L", "Left", ""), ("R", "Right", "")),
+          show=lambda o: o.get("point.kind") in ("Grip", "Foot")),
+    Field("point.seat", "Seat", "string", "", search=_search_seats,
+          show=lambda o: o.get("point.kind") in ("Grip", "Foot"), description="the Seat point this limb belongs to"),
+    Field("point.tags", "Tags", "string", "", description="free words, separated by commas"),
 )}
 
 
@@ -268,6 +289,14 @@ KINDS = (
          _f("fm.joint", "fm.radiusM", "fm.blurRpm"), single=True, display="CIRCLE", size=0.95,
          handles=(Handle("fm.radiusM", "radius", (1, 0, 0), 0.01, (0.8, 0.8, 1.0)),), icon="MESH_CIRCLE"),
     Kind("eye", "Eye Point", "EyePoint", "show_eye", [], single=True, icon="HIDE_OFF"),
+    Kind("point", "Key Point", "Point", "show_points",
+         _f("point.kind", "point.role", "point.side", "point.seat", "point.tags"), size=0.15,
+         presets=(_preset("Pilot", **{"point.kind": "Seat", "point.role": "pilot"}),
+                  _preset("Copilot", **{"point.kind": "Seat", "point.role": "copilot"}),
+                  _preset("Passenger", **{"point.kind": "Seat", "point.role": "passenger"}),
+                  *(_preset(f"Pilot{limb}{side}", **{"point.kind": kind, "point.side": side, "point.seat": "Pilot"})
+                    for limb, kind in (("Hand", "Grip"), ("Foot", "Foot")) for side in "LR"),
+                  _preset("Camera", **{"point.kind": "Camera"})), icon="EMPTY_ARROWS"),
     Kind("sound", "Sound", "Sound", "show_sounds",
          _f("snd.source", "snd.channel", "snd.mode", "snd.trigger", "snd.falloffM"), display="PLAIN_AXES", size=0.2,
          handles=(Handle("snd.falloffM", "falloff", (1, 0, 0), 0.0, (0.7, 0.6, 1.0)),), icon="SPEAKER"),

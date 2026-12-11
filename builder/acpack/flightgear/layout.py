@@ -9,6 +9,7 @@ and the numbers are then tuned by hand against the type's handbook.
 
 import fnmatch
 import math
+import re
 
 G = 9.80665
 
@@ -163,6 +164,20 @@ def build_layout(model, jsb: dict, config: dict) -> dict:
         eye = metrics.get("eyePoint") or (0.0, 0.0, 0.0)
         notes.append("eye point: JSBSim's EYEPOINT")
     layout["eyePoint"] = {"position": eye, "direction": forward}
+
+    # Seats: where the model places its pilot, copilot and passengers, seeds for the key points (Seat)
+    seats, taken = [], set()
+    for occupant in getattr(model, "occupants", []):
+        name = re.sub(r"[^A-Za-z0-9_]", "", occupant["name"].title() if occupant["name"].islower() else occupant["name"])
+        if not name or name in taken:
+            continue
+        taken.add(name)
+        lowered = occupant["name"].lower().replace("-", "")
+        role = "copilot" if "copilot" in lowered else "pilot" if "pilot" in lowered else "passenger"
+        seats.append({"name": name, "role": role, "position": occupant["position"], "path": occupant["path"]})
+    layout["seats"] = seats
+    if seats:
+        notes.append(f"seats: {', '.join(s['name'] for s in seats)} from the model's occupants")
 
     # Lights ----------------------------------------------------------------------------------------------------
     lights = []

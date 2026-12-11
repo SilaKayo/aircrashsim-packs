@@ -38,6 +38,8 @@ ROLE_COLOURS = {"Weight": (0.45, 0.6, 1.0), "Thrust": (0.35, 0.95, 0.45), "Drag"
 PROPELLER = (0.8, 0.8, 1.0)
 EYE = (1.0, 1.0, 0.5)
 SOUND = (0.7, 0.6, 1.0)
+POINT_COLOURS = {"Seat": (1.0, 0.75, 0.3), "Grip": (0.4, 1.0, 0.8), "Foot": (0.4, 0.8, 1.0), "Camera": EYE,
+                 "Attach": (0.85, 0.85, 0.85)}
 FORCE_LENGTH_M = 1.2  # a force arrow at full scale
 SPOT_LENGTH_M = 2.0   # a spot's cone drawn with sides this long at most
 EYE_FOV_DEG, EYE_ASPECT, EYE_DEPTH_M = 60.0, 16.0 / 9.0, 0.6
@@ -424,9 +426,28 @@ def _draw_sound(obj, w):
                SOUND, 1.0, 0.6)
 
 
+def seat_of(point):
+    """The Seat point a grip or foot belongs to, or None."""
+    seat = bpy.data.objects.get("Point." + str(point.get("point.seat", "")))
+    return seat if seat is not None and seat.get("point.kind") == "Seat" else None
+
+
+def _draw_point(obj, w):
+    o, x, y, z = _axes(obj)
+    kind = physics.get(obj, "point.kind")
+    colour = POINT_COLOURS.get(kind, TEXT)
+    size = 0.3 if kind == "Seat" else 0.15
+    _lines(arrow(o, o + x * size, z, size * 0.3) + [o, o + z * size * 0.5], colour, 2.0 * w)
+    if kind == "Seat":  # the seat pan under the character's root
+        _lines(circle(o, x, y, 0.12), colour, 1.0 * w, 0.6)
+    seat = seat_of(obj) if kind in ("Grip", "Foot") else None
+    if seat is not None:
+        _lines([o, seat.matrix_world.translation], colour, 1.0 * w, 0.5)
+
+
 DRAW = {"mass": _draw_mass, "surface": _draw_surface, "panel": _draw_panel, "force": _draw_force,
         "strike": _draw_strike, "light": _draw_light, "propeller": _draw_propeller, "eye": _draw_eye,
-        "sound": _draw_sound}
+        "sound": _draw_sound, "point": _draw_point}
 
 
 def _draw_view():
@@ -501,6 +522,14 @@ def label(obj):
                                     f"blur from {g('fm.blurRpm'):.0f} rpm", PROPELLER
     if kind.id == "eye":
         return o, "Eye point", "", EYE
+    if kind.id == "point":
+        what = physics.get(obj, "point.kind")
+        if what == "Seat":
+            what += f" · {physics.get(obj, 'point.role')}"
+        elif what in ("Grip", "Foot"):
+            what += f" · {'left' if physics.get(obj, 'point.side') == 'L' else 'right'} · {physics.get(obj, 'point.seat')}"
+        node = obj.parent.name if obj.parent is not None else ""
+        return o, short, what + (f" · on {node}" if node else ""), POINT_COLOURS.get(physics.get(obj, "point.kind"), TEXT)
     if kind.id == "sound":
         mode = ("loop", "one-shot", "while changing")[int(g("snd.mode")) % 3]
         falloff = g("snd.falloffM")
@@ -726,7 +755,7 @@ class ACPACK_PT_physics_display(bpy.types.Panel):
 
 # The show toggles, in the panel's order: the kinds' and the ground and labels
 TOGGLES = ("show_gear", "show_ground", "show_mass", "show_surfaces", "show_forces", "show_strikes", "show_lights",
-           "show_propeller", "show_eye", "show_sounds", "show_labels")
+           "show_propeller", "show_eye", "show_sounds", "show_points", "show_labels")
 CLASSES = (ACPACK_GT_length, ACPACK_GGT_physics, ACPACK_PT_physics_display)
 
 

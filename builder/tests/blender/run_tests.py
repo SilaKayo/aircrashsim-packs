@@ -24,7 +24,7 @@ BUILDER = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BUILDER / "blender"))
 sys.path.insert(0, str(BUILDER))
 import acpack_scene  # noqa: E402
-from acpack_scene import (checks, export, layout, licenses, lods, normalize, overlays, painter, physics,  # noqa: E402
+from acpack_scene import (checks, export, iclone, layout, licenses, lods, normalize, overlays, painter, physics,  # noqa: E402
                           rig, unwrap)
 from acpack import binary, pack  # noqa: E402
 from acpack import licenses as builder_licenses  # noqa: E402
@@ -422,10 +422,11 @@ class ExportTest(Base):
                 self.assertEqual((magic, major), ("ACRG", 1))
                 joints = binary.read_joints(chunks["JNTS"])
                 self.assertEqual({j["node"] for j in joints}, {"Elevator.rotate", "Propeller.spin"})
-                magic, _major, _minor, chunks = binary.read_container(archive.read("flight.bin"))
-                self.assertEqual(magic, "ACFL")
+                magic, _major, minor, chunks = binary.read_container(archive.read("flight.bin"))
+                self.assertEqual((magic, minor), ("ACFL", binary.FLIGHT_MINOR))
                 self.assertEqual(list(chunks), ["MASS", "SURF", "FRCE", "GEAR", "STRK", "LITE", "PROP", "EYEP",
-                                                "TABL", "PARM", "AXES", "SNDS"])
+                                                "TABL", "PARM", "AXES", "SNDS", "PNTS"])
+                self.assertEqual(binary.read_points(chunks["PNTS"]), [])
                 mass = binary.Reader(chunks["MASS"])
                 self.assertAlmostEqual(mass.f32(), 1000.0)
             with zipfile.ZipFile(out / "Tiny-sd.zip") as archive:
@@ -1084,6 +1085,84 @@ class PhysicsLibraryTest(Base):
         self.assertAlmostEqual(max(v.z for v in lines), 0.7, places=6)  # the cap's top: half height + radius
         self.assertEqual(len(overlays.box_edges([Vector(c) for c in bpy.data.objects["Panel.Fin"].bound_box])), 24)
         self.assertEqual(len(overlays.arrow(Vector(), Vector((0, 0, 1)), Vector((1, 0, 0)))), 6)
+
+
+class KeyPointTest(Base):
+    """Key points (Point.<Name>): presets, their record in flight.bin, the Points check and Export for iClone."""
+
+    def setUp(self):
+        super().setUp()
+        self.prepared()
+
+    def add(self, name, at=(0.0, 0.0, 0.0)):
+        bpy.context.scene.cursor.location = at
+        return physics.add_object(bpy.context, "point", name)
+
+    def test_presets_and_labels(self):
+        pilot, hand = self.add("Pilot", (0.3, -1.0, 0.2)), self.add("PilotHandL", (0.5, -1.4, 0.6))
+        self.assertEqual((pilot.get("point.kind"), pilot.get("point.role")), ("Seat", "pilot"))
+        self.assertEqual((hand.get("point.kind"), hand.get("point.side"), hand.get("point.seat")), ("Grip", "L", "Pilot"))
+        self.assertIs(overlays.seat_of(hand), pilot)
+        self.assertEqual(overlays.label(pilot)[2], "Seat · pilot")
+        self.assertEqual(overlays.label(hand)[2], "Grip · left · Pilot")
+        other = self.add("Hatch")
+        self.assertEqual(other.get("point.kind", "Attach"), "Attach")
+        self.assertIn("Pilot", physics._search_seats(None, None, "pil"))
+
+    def test_records_and_node(self):
+        door = _mesh("DoorL", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+        loose = bpy.data.objects.new("Helper", None)
+        self.scene.collection.objects.link(loose)
+        pilot, step = self.add("Pilot", (0.3, -1.0, 0.2)), self.add("Step", (1.0, 0.0, -0.5))
+        step["point.tags"] = "boarding, left "
+        step.parent = door
+        grab = self.add("Grab")
+        grab.parent = loose
+        records = {r["name"]: r for r in export.point_records(self.scene, physics.physics_objects(visible=False))}
+        self.assertEqual(records["Pilot"]["role"], "pilot")
+        self.assertEqual(records["Pilot"]["side"], "")
+        self.assertEqual(records["Step"]["node"], "DoorL")
+        self.assertEqual(records["Step"]["tags"], ["boarding", "left"])
+        self.assertEqual(records["Grab"]["node"], "")  # its parent isn't exported: it follows the aircraft
+        # the pack frame: Blender's x is port, the pack's y starboard
+        self.assertAlmostEqual(records["Pilot"]["origin"][1], -0.3, places=6)
+        warnings = [f for f in checks.run(self.scene, None) if f["check"] == "points"]
+        self.assertEqual([(f["level"], f["objects"]) for f in warnings], [("warning", ["Point.Grab"])])
+
+    def test_check_errors(self):
+        foot = self.add("PilotFootR")  # names Pilot, which isn't there
+        odd = self.add("Odd")
+        odd["point.kind"] = "Elbow"
+        found = {tuple(f["objects"]) for f in _errors(checks.run(self.scene, None), "points")}
+        self.assertEqual(found, {("Point.PilotFootR",), ("Point.Odd",)})
+        self.add("Pilot")
+        found = {tuple(f["objects"]) for f in _errors(checks.run(self.scene, None), "points")}
+        self.assertEqual(found, {("Point.Odd",)})
+        foot["point.seat"] = "Odd"  # not a seat
+        found = {tuple(f["objects"]) for f in _errors(checks.run(self.scene, None), "points")}
+        self.assertIn(("Point.PilotFootR",), found)
+
+    def test_export_for_iclone(self):
+        _mesh("Fuselage", [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)])
+        self.scene["pack.id"] = "TestPlane"
+        self.add("Pilot", (0.3, -1.0, 0.2))
+        self.add("PilotHandL")
+        self.add("Camera")  # no marker for a camera
+        before = set(bpy.data.objects.keys())
+        with tempfile.TemporaryDirectory() as folder:
+            result = iclone.export_for_iclone(bpy.context, Path(folder))
+            data = Path(result["file"]).read_bytes()
+            self.assertEqual(Path(result["file"]), Path(folder) / "iclone" / "TestPlane-iclone.fbx")
+        self.assertEqual(sorted(result["markers"]), ["Marker.Pilot", "Marker.PilotHandL"])
+        self.assertIn(b"Marker.Pilot", data)
+        self.assertIn(b"Fuselage", data)
+        self.assertEqual(set(bpy.data.objects.keys()), before)
+        self.assertFalse([m for m in bpy.data.meshes if m.name.startswith("Marker.")])
+        for collection in ("Exterior", "Cockpit"):
+            for obj in bpy.data.collections[collection].all_objects:
+                obj.hide_set(True)
+        with self.assertRaises(iclone.ICloneError):
+            iclone.export_for_iclone(bpy.context, Path(tempfile.gettempdir()))
 
 
 if __name__ == "__main__":

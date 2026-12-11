@@ -268,9 +268,11 @@ class BinaryTest(unittest.TestCase):
     def test_flight_layout(self):
         data = binary.flight_bin(_flight())
         self.assertEqual(data[:4], b"ACFL")
-        _magic, _major, _minor, chunks = binary.read_container(data)
+        _magic, major, minor, chunks = binary.read_container(data)
+        self.assertEqual((major, minor), (1, 1))  # minor 1: key points
         self.assertEqual(list(chunks), ["MASS", "SURF", "FRCE", "GEAR", "STRK", "LITE", "EYEP", "TABL", "PARM",
-                                        "AXES", "SNDS"])  # no PROP without a propeller
+                                        "AXES", "SNDS", "PNTS"])  # no PROP without a propeller
+        self.assertEqual(binary.read_points(chunks["PNTS"]), [])
         self.assertEqual(len(chunks["MASS"]), 4 + 12 + 12)
         surf = binary.Reader(chunks["SURF"])
         self.assertEqual(surf.u32(), 2)
@@ -284,6 +286,18 @@ class BinaryTest(unittest.TestCase):
         self.assertEqual((parm.string(), parm.u8(), parm.f32()), ("placard.vneKias", 0, 158.0))
         self.assertEqual((parm.string(), parm.u8(), parm.string()), ("start.livery", 1, "default"))
         self.assertTrue(parm.done())
+
+    def test_points_round_trip(self):
+        flight = _flight()
+        flight["points"] = [{"name": "PilotHandL", "kind": "Grip", "node": "Yoke.rotate", "origin": [1.0, -0.3, 0.2],
+                             "rotation": [0, 0, 0, 1], "role": "", "side": "L", "seat": "Pilot",
+                             "tags": ["yoke", "left"]}]
+        point = binary.read_points(binary.read_container(binary.flight_bin(flight))[3]["PNTS"])[0]
+        self.assertEqual({k: point[k] for k in ("name", "kind", "node", "side", "seat", "tags")},
+                         {"name": "PilotHandL", "kind": "Grip", "node": "Yoke.rotate", "side": "L", "seat": "Pilot",
+                          "tags": ["yoke", "left"]})
+        self.assertAlmostEqual(point["origin"][1], -0.3, places=6)
+        self.assertEqual(point["rotation"], [0, 0, 0, 1])
 
     def test_refuses_bad_values(self):
         flight = _flight()

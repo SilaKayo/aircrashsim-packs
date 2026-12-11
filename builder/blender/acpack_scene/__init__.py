@@ -13,7 +13,7 @@ import bmesh
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, PointerProperty,
                        StringProperty)
-from . import checks, export, layout, lods, normalize, overlays, painter, rig, unwrap
+from . import checks, export, iclone, layout, lods, normalize, overlays, painter, rig, unwrap
 
 REPORT_TEXT = "acpack-validation.txt"
 _suspend_preview = False
@@ -56,6 +56,8 @@ class AcpackSettings(bpy.types.PropertyGroup):
                                  description="Draw the propeller disc")
     show_eye: BoolProperty(name="Eye", default=True, update=overlays._redraw,
                            description="Draw the eye point's view")
+    show_points: BoolProperty(name="Points", default=True, update=overlays._redraw,
+                              description="Draw the key points, and a grip's or foot's line to its seat")
     show_sounds: BoolProperty(name="Sounds", default=True, update=overlays._redraw,
                               description="Draw the sounds, and a selected sound's falloff")
 
@@ -324,6 +326,26 @@ class ACPACK_OT_export(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class ACPACK_OT_export_iclone(bpy.types.Operator):
+    """Write iclone/<id>-iclone.fbx beside the .blend: Exterior and Cockpit with a marker at each seat, grip and
+    foot key point, to pose a character on them in iClone"""
+    bl_idname = "acpack.export_iclone"
+    bl_label = "Export for iClone"
+
+    def execute(self, context):
+        if not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend first: the iclone folder is beside it")
+            return {"CANCELLED"}
+        try:
+            result = iclone.export_for_iclone(context, Path(bpy.data.filepath).parent)
+        except iclone.ICloneError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"{result['file']}: {result['meshes']} meshes, markers "
+                              f"{', '.join(result['markers']) or 'none (no Seat, Grip or Foot point)'}")
+        return {"FINISHED"}
+
+
 class ACPACK_OT_make_lods(bpy.types.Operator):
     """Exterior copied into Exterior.LOD1, Exterior.LOD2... with fewer triangles, joints, parts and part groups
     as in Exterior; the earlier LOD collections are replaced"""
@@ -487,6 +509,7 @@ class ACPACK_PT_panel(bpy.types.Panel):
         if settings.validation:
             col.label(text=settings.validation)
         col.operator(ACPACK_OT_export.bl_idname, icon="EXPORT")
+        col.operator(ACPACK_OT_export_iclone.bl_idname, icon="ARMATURE_DATA")
 
         col = self.layout.column(align=True)
         col.label(text="Painter")
@@ -498,7 +521,8 @@ class ACPACK_PT_panel(bpy.types.Panel):
 
 CLASSES = (AcpackChannel, AcpackSettings, ACPACK_OT_prepare_scene, ACPACK_OT_normalize, ACPACK_OT_pick_hinge,
            ACPACK_OT_make_joint, ACPACK_OT_set_map, ACPACK_OT_flip_sign, ACPACK_OT_preview_refresh,
-           ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_OT_export, ACPACK_OT_unwrap_for_painter,
+           ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_OT_export, ACPACK_OT_export_iclone,
+           ACPACK_OT_unwrap_for_painter,
            ACPACK_OT_send_to_painter, ACPACK_OT_load_painter_textures, ACPACK_OT_make_lods, ACPACK_PT_panel)
 
 

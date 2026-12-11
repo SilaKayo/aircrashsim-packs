@@ -226,6 +226,18 @@ The physical layout and the numbers our per-surface flight model needs. Position
 
 **Eye point**: the pilot's eye position and forward direction, for the seat camera.
 
+**Key points**: places on the aircraft the app puts something, each with a rest frame (`origin`, `rotation`) whose local x faces forward along the point's facing:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | Pilot, PilotHandL, Camera… |
+| `kind` | string | `Seat` (a character's root as posed sitting), `Grip` (a hand target), `Foot` (a foot target), `Camera` (a camera mount), `Attach` (anything else) |
+| `node` | string | the GLB node the point moves with (a door, a yoke), or empty for the aircraft itself |
+| `role` | string | a seat's `pilot`, `copilot` or `passenger`; empty otherwise |
+| `side` | string | a grip's or foot's `L` or `R`; empty otherwise |
+| `seat` | string | the Seat point a grip or foot belongs to; empty otherwise |
+| `tags` | list of strings | free words for the app (`boarding`, `left`…) |
+
 ### 4.2 Tables
 
 Named tables, each 1D or 2D, with breakpoints and values as f32 and the units of each axis stated:
@@ -289,6 +301,7 @@ chunks        chunkCount × { id: 4 bytes, size: u32, data: size bytes }
 - **vec3** is three f32; a **quat** is a rotation (§1) as a quaternion (x, y, z, w) of f32.
 - **Lists** are a u32 count followed by the items. A **map** is a list of pairs of f32 (input, output).
 - A reader skips chunks whose id it doesn't know. A new optional chunk raises `minor`; anything that changes how an existing chunk is read raises `major`.
+- Each file counts its own `minor`: rig.bin is at 0, flight.bin at 1 (1 added `PNTS`).
 
 rig.bin holds one chunk; flight.bin holds its chunks in this order, `PROP` only when the aircraft has a propeller. Each chunk is listed with its fields in the order they are written:
 
@@ -307,6 +320,7 @@ rig.bin holds one chunk; flight.bin holds its chunks in this order, `PROP` only 
 | | `PARM` | list of parameters, sorted by name: `name` string, `type` u8 (0 f32, 1 string, 2 list of f32), the value |
 | | `AXES` | list of command axes: `name` string, `instances` u8, `min`, `max` f32, `center` u8, `deflectionRate`, `deflectionRateGain`, `returnRate`, `stepSize` f32, `momentary` u8 |
 | | `SNDS` | list of sounds: `name` string, `source` string, `channel` string, `mode` u8, `trigger` f32, `pitch` map, `volume` map, `origin` vec3, `falloffM` f32 |
+| | `PNTS` | list of key points, sorted by name: `name`, `kind`, `node` strings, `origin` vec3, `rotation` quat, `role`, `side`, `seat` strings, `tags` list of strings |
 
 ## 6. Source Manifests and Notices
 

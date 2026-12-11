@@ -62,6 +62,11 @@ FILES = {
   <path>plane.ac</path>
   <params><elevator>surface-positions/elevator-pos-norm</elevator></params>
   <model>
+    <name>Pilot</name>
+    <path>Aircraft/Generic/Human/Models/pilot.xml</path>
+    <offsets><x-m>0.2</x-m><y-m>-0.25</y-m><z-m>-0.1</z-m></offsets>
+  </model>
+  <model>
     <name>FairingModel</name>
     <path>fairing.ac</path>
     <condition><equals><property>sim/model/variant</property><value>2</value></equals></condition>
@@ -306,6 +311,10 @@ class JsbsimLayoutTest(unittest.TestCase):
             self.assertEqual(layout["propeller"]["joint"], "Spinner.spin")
             # FlightGear's view offsets are x right, y up, z aft.
             self.assertEqual(layout["eyePoint"]["position"], (0.4, -0.3, 0.5))
+            # The pilot's submodel seeds a seat where the model puts it, though its file isn't there
+            self.assertEqual([(s["name"], s["role"], s["position"]) for s in layout["seats"]],
+                             [("Pilot", "pilot", (0.2, -0.25, -0.1))])
+            self.assertIn("Aircraft/Generic/Human/Models/pilot.xml", [m["model"] for m in model.report["missing"]])
 
             builder = PlanBuilder()
             counts = add_model(builder, model.root, {}, layout["gearNames"])
@@ -322,6 +331,9 @@ class JsbsimLayoutTest(unittest.TestCase):
             # The fin's frame: Y up its span, Z to starboard (-X in Blender).
             for name in ("Surface.Wing", "Panel.WingOuterL", "Panel.WingOuterR", "Surface.Stabilizer", "Gear.Nose"):
                 self.assertIn(name, objects)
+            seat = objects["Point.Pilot"]
+            self.assertEqual((seat["props"]["point.kind"], seat["props"]["point.role"]), ("Seat", "pilot"))
+            self.assertEqual(tuple(row[3] for row in seat["matrix"][:3]), fg_to_blender((0.2, -0.25, -0.1)))
             left = objects["Panel.WingOuterL"]["matrix"]
             self.assertGreater(left[0][3], 0)  # port is +X in Blender
             self.assertEqual(fg_to_blender((1.0, 2.0, 3.0)), (-2.0, 1.0, 3.0))

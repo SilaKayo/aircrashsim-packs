@@ -26,6 +26,7 @@ import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 from . import checks, flightdata, lods, rig
+from .layout import exported_collections
 
 FORMAT_VERSION = 1
 SD_MAX_PX = 1024
@@ -250,6 +251,29 @@ def surface_records(physics) -> list:
     return out
 
 
+def point_node(scene, obj) -> str:
+    """The exported node a key point follows: its parent when that is in Exterior or Cockpit, else none."""
+    parent = obj.parent
+    if parent is None:
+        return ""
+    exported = {o.name for c in exported_collections(scene) for o in c.objects}
+    return parent.name if parent.name in exported else ""
+
+
+def point_records(scene, physics) -> list:
+    """The key points (formats.md §4.1), sorted by name: kind, the node they follow, where they are at rest."""
+    out = []
+    for obj in sorted((o for o in physics if o.name.startswith("Point.") and o.type == "EMPTY"), key=lambda o: o.name):
+        kind = obj.get("point.kind", "Attach")
+        tags = [t.strip() for t in str(obj.get("point.tags", "")).split(",") if t.strip()]
+        out.append({"name": obj.name[6:], "kind": kind, "node": point_node(scene, obj),
+                    "origin": point(_origin(obj)), "rotation": quat(rotation(obj.matrix_world)),
+                    "role": obj.get("point.role", "pilot") if kind == "Seat" else "",
+                    "side": obj.get("point.side", "L") if kind in ("Grip", "Foot") else "",
+                    "seat": obj.get("point.seat", "") if kind in ("Grip", "Foot") else "", "tags": tags})
+    return out
+
+
 def flight_records(scene, physics, tables, params) -> dict:
     by_name = {o.name: o for o in physics}
     centre = by_name["CenterOfMass"]
@@ -298,6 +322,7 @@ def flight_records(scene, physics, tables, params) -> dict:
                 "pitch": [list(p) for p in rig.pairs(obj.get("snd.pitch", [0.0, 1.0, 1.0, 1.0]))],
                 "volume": [list(p) for p in rig.pairs(obj.get("snd.volume", [0.0, 1.0, 1.0, 1.0]))],
                 "origin": point(_origin(obj)), "falloffM": _number(obj.get("snd.falloffM"))})
+    flight["points"] = point_records(scene, physics)
     disc = by_name.get("PropellerDisc")
     if disc is not None and disc.get("fm.joint"):
         flight["propeller"] = {"joint": disc["fm.joint"],
