@@ -249,17 +249,20 @@ def build_layout(model, jsb: dict, config: dict) -> dict:
         if fin:
             height = high[2] - low[2]
             surface_chord = area / height if height else chord
-            position = (low[0] + 0.25 * surface_chord, 0.0, (low[2] + high[2]) / 2)
+            position = (high[0] - 0.75 * surface_chord, 0.0, (low[2] + high[2]) / 2)
             panel_list = [{"name": "Fin", "centre": (0.0, 0.0, 0.0), "spanM": height, "chordM": surface_chord,
                            "modulator": channel, "chordFraction": 0.25}]
         else:
             width = high[1] - low[1]
             surface_chord = area / width if width else chord
-            position = (low[0] + 0.25 * surface_chord, 0.0, (low[2] + high[2]) / 2)
+            position = (high[0] - 0.75 * surface_chord, 0.0, (low[2] + high[2]) / 2)
             panel_list = [{"name": f"Stabilizer{side}", "centre": (0.0, sign * width / 4, 0.0), "spanM": width / 2,
                            "chordM": surface_chord, "modulator": channel, "chordFraction": 0.25}
                           for side, sign in (("L", -1), ("R", 1))]
         surfaces.append({"name": name, "position": position, "fin": fin, "panels": panel_list, "areaM2": area})
-        notes.append(f"{name}: from the bounds of its meshes; chord = JSBSim area / span")
+        # From the trailing edge (the rudder's or elevator's, x aft here): a fin's mesh often runs forward into a
+        # dorsal fin, so its leading edge says little about where the surface's lift acts
+        notes.append(f"{name}: from the bounds of its meshes; chord = JSBSim area / span; quarter chord 0.75 chord"
+                     f" ahead of the trailing edge")
     layout["surfaces"] = surfaces
     return layout

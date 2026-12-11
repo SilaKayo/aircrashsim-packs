@@ -80,7 +80,7 @@ The `Physics` collection is pre-placed from JSBSim (structural points minus the 
 - **Eye point:** FlightGear's first view, else JSBSim's EYEPOINT.
 - **Seats:** a `Point.<Name>` Seat for every submodel of the model file that is an occupant (its name or path says pilot, passenger, crew or human), where the model places it, even when the occupant's own file isn't in the upstream; the role is copilot for a name with copilot, pilot for pilot, else passenger. The occupant's mesh isn't imported: the app seats its own characters.
 - **Lights:** every `<light>`; a spot narrower than 85° stays a spot, the rest become markers; names with strobe or beacon blink.
-- **Surfaces:** the wing at AERORP and the control surfaces' mean height, from the root (the flaps' inboard edge, or `wingRootM`) to the tip, split into inner panels (flaps) and outer panels (ailerons) at the ailerons' inboard edge; the stabilizer and fin from the bounds of their meshes (`surfaceMeshes`) and moving parts, chord = JSBSim area / span.
+- **Surfaces:** the wing at AERORP and the control surfaces' mean height, from the root (the flaps' inboard edge, or `wingRootM`) to the tip, split into inner panels (flaps) and outer panels (ailerons) at the ailerons' inboard edge; the stabilizer and fin from the bounds of their meshes (`surfaceMeshes`) and moving parts, chord = JSBSim area / span, the quarter chord 0.75 chord ahead of the trailing edge (a fin's mesh often runs forward into a dorsal fin, so its leading edge isn't used).
 
 The wing's `fm.polar` is `wing` (the tables below); the stabilizer and fin get the analytic polar with the flight model's defaults.
 
