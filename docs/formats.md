@@ -220,9 +220,9 @@ The physical layout and the numbers our per-surface flight model needs. Position
 | `brakeChannel` | i8 | −1 none |
 | `maxBrakeForceN` | f32 | |
 
-**Strike shapes**: `part` (WingTipL, WingTipR, Fin, Tail, Propeller, CockpitTop), `shape` (box or capsule), `transform`, and box half-extents or capsule radius and half-height.
+**Strike shapes**: `part` (WingTipL, WingTipR, Fin, Tail, Propeller, CockpitTop), `shape` (box or capsule), `transform`, and box half-extents or capsule radius and half-height. A capsule's half-height runs along its z from its centre to the centre of a cap, without the cap's radius.
 
-**Exterior lights**: `name`, `kind` (marker or spot), `origin`, `direction`, `color`, `strength`, `blink` (a blink-curve name, or empty for steady), `cycleSeconds`; markers add `glowScale` and `glowSizeM`; spots add `maxIntensity`, `innerConeDeg`, `outerConeDeg` and `attenuationM`.
+**Exterior lights**: `name`, `kind` (marker or spot), `origin`, `direction`, `color`, `strength`, `blink` (a blink-curve name, or empty for steady), `cycleSeconds`; markers add `glowScale` and `glowSizeM`; spots add `maxIntensity`, `innerConeDeg`, `outerConeDeg` and `attenuationM`. `strength` and `maxIntensity` are multiples of the app's own marker brightness and landing-light intensity, 1 by default.
 
 **Propeller disc**: the joint node it spins with, its radius, and the rpm at which the blur disc replaces the blades.
 
