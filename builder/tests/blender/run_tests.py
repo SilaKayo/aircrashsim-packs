@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 BUILDER = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BUILDER / "blender"))
@@ -442,8 +442,9 @@ class ExportTest(Base):
                 magic, _major, minor, chunks = binary.read_container(archive.read("flight.bin"))
                 self.assertEqual((magic, minor), ("ACFL", binary.FLIGHT_MINOR))
                 self.assertEqual(list(chunks), ["MASS", "SURF", "FRCE", "GEAR", "STRK", "LITE", "PROP", "EYEP",
-                                                "TABL", "PARM", "AXES", "SNDS", "PNTS"])
+                                                "TABL", "PARM", "AXES", "SNDS", "PNTS", "PLTS"])
                 self.assertEqual(binary.read_points(chunks["PNTS"]), [])
+                self.assertEqual(binary.read_plates(chunks["PLTS"]), [])
                 mass = binary.Reader(chunks["MASS"])
                 self.assertAlmostEqual(mass.f32(), 1000.0)
             with zipfile.ZipFile(out / "Tiny-sd.zip") as archive:
@@ -1180,6 +1181,83 @@ class KeyPointTest(Base):
                 obj.hide_set(True)
         with self.assertRaises(iclone.ICloneError):
             iclone.export_for_iclone(bpy.context, Path(tempfile.gettempdir()))
+
+
+class PlateTest(Base):
+    """Widget plates (Plate.<Name>): presets, drawing, handles, their record in flight.bin and the Plates check."""
+
+    def setUp(self):
+        super().setUp()
+        self.prepared()
+
+    def add(self, name, at=(0.3, -1.4, 0.8)):
+        bpy.context.scene.cursor.location = at
+        return physics.add_object(bpy.context, "plate", name)
+
+    def gauge(self, name):
+        return _mesh(name, [(0, 0, 0), (0.01, 0, 0), (0, 0, 0.01)], [(0, 1, 2)], "Cockpit")
+
+    def test_presets_drawing_and_handles(self):
+        plate = self.add("AirspeedIndicator")
+        self.assertEqual(physics.kind_of(plate).id, "plate")
+        self.assertEqual(plate.get("plate.widget"), "AirspeedIndicator")
+        # facing the pilot: local X to starboard, Z up, the face towards +Y (aft)
+        o, x, y, z = overlays._axes(plate)
+        self.assertAlmostEqual((x - Vector((-1, 0, 0))).length, 0.0, places=6)
+        self.assertAlmostEqual((z - Vector((0, 0, 1))).length, 0.0, places=6)
+        plate.acpack_plate_width_m, plate.acpack_plate_height_m = 0.1, 0.06
+        corners = overlays.plate_corners(plate)
+        self.assertAlmostEqual((corners[1] - corners[0]).length, 0.1, places=6)
+        self.assertAlmostEqual((corners[3] - corners[0]).length, 0.06, places=6)
+        centre = sum(corners, Vector()) / 4.0
+        self.assertAlmostEqual(centre.y - o.y, overlays.PLATE_FRONT_M, places=6)  # in front of the panel
+        self.assertEqual([(h.key, h.scale) for h in physics.BY_ID["plate"].handles],
+                         [("plate.widthM", 0.5), ("plate.heightM", 0.5)])
+        # the label names the widget, also for an unselected plate
+        self.assertEqual(overlays.label(plate)[1:3], ("AirspeedIndicator", "0.100 × 0.060 m"))
+        self.assertIn("plate", overlays.ALWAYS_LABELLED)
+        other = self.add("Clock")
+        self.assertEqual(overlays.label(other)[1], "Clock (no widget)")
+        self.assertEqual([round(v, 3) for v in (other.acpack_plate_width_m, other.acpack_plate_height_m)], [0.08, 0.08])
+
+    def test_hidden_parts(self):
+        face, needle = self.gauge("AsiFace"), self.gauge("AsiNeedle")
+        plate = self.add("AirspeedIndicator")
+        plate.acpack_plate_hides = "AsiFace, AsiNeedle"
+        self.assertEqual(overlays.hidden_parts(plate), [face, needle])
+        self.assertEqual(overlays.label(plate)[2], "0.080 × 0.080 m · hides 2 parts")
+        # the search completes the last name, leaving out those listed
+        found = physics._search_parts(None, bpy.context, "AsiFace, asi")
+        self.assertEqual(found, ["AsiFace, AsiNeedle"])
+        self.assertIn("AirspeedIndicator", physics._search_widgets(None, bpy.context, "speed"))
+
+    def test_records_and_check(self):
+        self.gauge("AsiFace")
+        panel = self.gauge("PanelLeft")
+        plate = self.add("AirspeedIndicator", at=(0.3, -1.4, 0.8))
+        plate.acpack_plate_hides = "AsiFace"
+        plate.parent = panel
+        records = {r["name"]: r for r in export.plate_records(self.scene, physics.physics_objects(visible=False))}
+        record = records["AirspeedIndicator"]
+        self.assertEqual((record["widget"], record["node"], record["hides"]), ("AirspeedIndicator", "PanelLeft",
+                                                                               ["AsiFace"]))
+        self.assertAlmostEqual(record["widthM"], 0.08)
+        self.assertEqual([round(v, 6) for v in record["origin"]], [1.4, -0.3, 0.8])
+        # in the pack frame: x along the width to the right (+y), z up, y out of the face (aft, -x)
+        q = Quaternion((record["rotation"][3], *record["rotation"][:3]))
+        for axis, expected in (((1, 0, 0), (0, 1, 0)), ((0, 0, 1), (0, 0, 1)), ((0, 1, 0), (-1, 0, 0))):
+            self.assertAlmostEqual((q @ Vector(axis) - Vector(expected)).length, 0.0, places=5)
+        self.assertFalse([f for f in checks.run(self.scene, None) if f["check"] == "plates"])
+        # no widget, a part that isn't there, a part two plates hide
+        bare = self.add("Spare")
+        bare["plate.widget"] = ""
+        bare.acpack_plate_hides = "AsiFace, Gone"
+        findings = [f for f in checks.run(self.scene, None) if f["check"] == "plates"]
+        errors = sorted(f["message"] for f in findings if f["level"] == "error")
+        self.assertEqual(len(errors), 2)
+        self.assertIn("Plate.Spare hides Gone", errors[0] + errors[1])
+        warnings = [f for f in findings if f["level"] == "warning"]
+        self.assertEqual(warnings[0]["objects"], ["Plate.AirspeedIndicator", "Plate.Spare"])
 
 
 if __name__ == "__main__":

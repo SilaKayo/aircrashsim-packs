@@ -53,9 +53,9 @@ Custom properties on the joint empty:
 | `rig.channel` | string | `surface.aileronL` (formats.md §3.4) |
 | `rig.map` | float list | `[-1, -15, 0, 0, 1, 20]`: input, output pairs |
 
-Names are unique across the scene. The flight model refers to control surfaces by channel, not by name, so a part can be renamed freely.
+Names are unique across the scene. The flight model refers to control surfaces by channel, not by name, so a part can be renamed freely, except one a widget plate hides: `plate.hides` names it, and the Plates check (§6) reports a name it doesn't find.
 
-**Screens** that show our cockpit widgets are meshes with the property `panel.widget` set to the widget's id, with UVs filling 0..1 on the screen face.
+Our cockpit widgets go on **widget plates** in the Physics collection (§4), not on meshes: a gauge keeps its own face and needles, which the plate hides at runtime.
 
 ## 4. The Physics Collection
 
@@ -72,6 +72,7 @@ The layout of our per-surface flight model, placed on the aircraft like the mesh
 | `Light.<Name>` | empty, arrows | the lens; local X is a spot's beam | `fm.kind`, `fm.color`, `fm.strength`, `fm.blink`, `fm.cycleSeconds`, and the marker or spot fields |
 | `PropellerDisc` | circle empty | centred on the hub, display size = propeller radius; Blender draws the circle in the local XZ plane, so local Y is the shaft axis (the scene's own axes for a straight shaft) | `fm.joint` (the spinning joint), `fm.blurRpm`, `fm.radiusM` |
 | `EyePoint` | empty, arrows | the pilot's eye; local X looks forward | — |
+| `Plate.<Name>` | empty, plain axes | a widget plate (formats.md §4.1), centred on the gauge's face: local X along its width to the viewer's right, Z up, the face towards local −Y; parented to a moving part to follow it | `plate.widget` (the widget's id), `plate.widthM`, `plate.heightM`, `plate.hides` (the parts it hides, separated by commas) |
 | `Point.<Name>` | empty, arrows | a key point (formats.md §4.1): local X is the way it faces; parented to an `Exterior` or `Cockpit` object to move with it | `point.kind` (`Seat`, `Grip`, `Foot`, `Camera`, `Attach`), `point.role` for a seat, `point.side` and `point.seat` for a grip or foot, `point.tags` |
 
 Empties whose local X carries a meaning (joints, forces, lights, the eye point, key points) are drawn as arrows, which label X: Blender's single arrow points along Z.
@@ -89,6 +90,7 @@ Empties whose local X carries a meaning (joints, forces, lights, the eye point, 
 - **Eye point**: a view cone along local X (60° wide, 16:9).
 - **Sounds**: a marker, and the falloff sphere of a selected sound.
 - **Key points**: an arrow along local X coloured by kind, a seat's pan as a circle, and a line from each grip or foot to its seat.
+- **Widget plates**: the rectangle, translucent, 3 mm in front of the face so the panel doesn't cover it, labelled with its widget even when not selected; a selected plate's hidden parts as boxes.
 
 The selected objects get a label: the name, and the sizes and fields that matter for the kind (a gear leg's travel, sag and tyre radius; a panel's chord, span and modulator; a sound's channel, mode and falloff…).
 
@@ -173,6 +175,7 @@ The exporter refuses a scene with any error, and the add-on's Validate lists the
 - **LODs:** every object of an `Exterior.LOD<n>` is named as an `Exterior` object with `.LOD<n>` added, and every `Exterior` joint has its copy there with the same kind, channel, map, pivot and axis, so the rig drives every level alike. A level with no fewer triangles than the level before is a warning.
 - **Images:** every image a material uses is a file, not packed, directly in one `textures/<livery>/` folder beside the `.blend` (the default livery), and every other livery folder has the same file names.
 - **Sounds:** every `snd.source` that isn't `app:` exists in `sounds/` as a 16-bit PCM WAV, mono when it is attached to a point (`snd.falloffM` above 0), with a `.license.json` sidecar naming its license.
+- **Plates:** every widget plate names a widget, and every part it hides is in `Exterior` or `Cockpit`; a part two plates hide and a plate parented to an object that isn't exported are warnings.
 - **Points:** every key point's `point.kind` is known, and a grip's or foot's `point.seat` names a Seat point; a point parented to an object that isn't exported is a warning (it follows the aircraft, not that object).
 - **Flight:** the `fm.*` text blocks parse; every table is well formed; the command axes are known, with `min` below `max`; every surface's polar is complete: its tables exist, or every analytic field is a number.
 - **Handbook** (a warning): the stall speeds the tables give at the centre of mass's `fm.massKg`, sea level, clean and with full flaps, within 5 % of `poh.stallCleanKcas` and `poh.stallFullFlapsKcas` when those are set.
@@ -200,14 +203,14 @@ Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
 
 The **Physics** panel, in the same tab, holds the viewport drawing of §4 and the active Physics object's fields:
 
-- **Gear**, **Ground**, **Mass**, **Surfaces**, **Forces**, **Strikes**, **Lights**, **Propeller**, **Eye**, **Sounds** and **Points** turn each kind's drawing on or off, **Labels** the labels.
-- With a Physics object active, its kind's fields typed: lengths in the scene's length unit, lists as menus (a gear leg's steering, a force's role, a light's kind, a strike shape's shape, a sound's mode), colours as colour fields, and names searched from what the scene has (a surface's polar from the table pairs of `fm.tables.json`, a panel's modulator from the `surface.*` channels, the propeller disc's joint from the spin joints, a sound's channel and source file, a light's blink curve, a grip's or foot's seat from the Seat points). Fields that don't apply are hidden: a spot's cone for a marker, the analytic polar's parameters for a surface on tables, a sound's trigger unless it is a one-shot. They read and write the object's `fm.*` and `snd.*` properties, lengths rounded to 0.1 mm; the tyre radius and the propeller's radius are also the empty's display size.
+- **Gear**, **Ground**, **Mass**, **Surfaces**, **Forces**, **Strikes**, **Lights**, **Propeller**, **Eye**, **Sounds**, **Points** and **Plates** turn each kind's drawing on or off, **Labels** the labels.
+- With a Physics object active, its kind's fields typed: lengths in the scene's length unit, lists as menus (a gear leg's steering, a force's role, a light's kind, a strike shape's shape, a sound's mode), colours as colour fields, and names searched from what the scene has (a surface's polar from the table pairs of `fm.tables.json`, a panel's modulator from the `surface.*` channels, the propeller disc's joint from the spin joints, a sound's channel and source file, a light's blink curve, a grip's or foot's seat from the Seat points, a plate's widget from the app's widgets and the parts it hides from `Exterior` and `Cockpit`, completing the last name). Fields that don't apply are hidden: a spot's cone for a marker, the analytic polar's parameters for a surface on tables, a sound's trigger unless it is a one-shot. They read and write the object's `fm.*` and `snd.*` properties, lengths rounded to 0.1 mm; the tyre radius and the propeller's radius are also the empty's display size.
 - A panel's chord and span (its box's size) and a sound's pitch and volume maps, shown.
 - The attitude on the ground and the lowest part not at a wheel, as drawn.
 
-Handles sit on the active object for the lengths that matter: a gear leg's travel (an arrow at its top, dragged up or down the strut) and tyre radius (at the tyre's front, along local X), a marker light's glow size, the propeller disc's radius and a sound's falloff. Shift drags finely, Ctrl on a 5 mm step; Esc or a right-click puts the value back. Each drag is one undo step.
+Handles sit on the active object for the lengths that matter: a gear leg's travel (an arrow at its top, dragged up or down the strut) and tyre radius (at the tyre's front, along local X), a marker light's glow size, the propeller disc's radius, a sound's falloff, and a plate's width and height (at its edges). Shift drags finely, Ctrl on a 5 mm step; Esc or a right-click puts the value back. Each drag is one undo step.
 
-**Add > Aircraft Pack** adds a Physics object at the 3D cursor, with its kind's default fields: a **Centre of Mass**, **Propeller Disc** or **Eye Point** when the scene has none; a **Surface** (Wing, Stabilizer, or Fin rolled with its Z to starboard); a **Panel** under the active surface, in its axes; a **Force** (Weight down, Thrust forward, Drag aft, with its role); a **Gear Leg** (Nose steered, MainL and MainR on brake channels 0 and 1, Tail); a **Strike Shape** box (a capsule for the Propeller); a **Light** (the navigation lights NavLeft red and NavRight green pointing outboard, Tail, a Beacon and two strobes blinking, Landing and Taxi spots); a **Sound**; a **Key Point** (seats Pilot, Copilot and Passenger, the pilot's hands and feet on the Pilot seat, a Camera). **Other…** asks for a name of one's own. A name already used is refused.
+**Add > Aircraft Pack** adds a Physics object at the 3D cursor, with its kind's default fields: a **Centre of Mass**, **Propeller Disc** or **Eye Point** when the scene has none; a **Surface** (Wing, Stabilizer, or Fin rolled with its Z to starboard); a **Panel** under the active surface, in its axes; a **Force** (Weight down, Thrust forward, Drag aft, with its role); a **Gear Leg** (Nose steered, MainL and MainR on brake channels 0 and 1, Tail); a **Strike Shape** box (a capsule for the Propeller); a **Light** (the navigation lights NavLeft red and NavRight green pointing outboard, Tail, a Beacon and two strobes blinking, Landing and Taxi spots); a **Sound**; a **Key Point** (seats Pilot, Copilot and Passenger, the pilot's hands and feet on the Pilot seat, a Camera); a **Widget Plate** (AirspeedIndicator, AttitudeIndicator, Altimeter, HeadingIndicator, VerticalSpeedIndicator and Tachometer, 8 cm square, facing aft). **Other…** asks for a name of one's own. A name already used is refused.
 
 The panel also shows the scene's **Pack id** and **Pack license** once Prepare Scene has set them. `builder/blender/validate.py` runs the checks from the command line, and `builder/blender/export_pack.py` the export.
 

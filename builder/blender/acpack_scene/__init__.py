@@ -58,6 +58,9 @@ class AcpackSettings(bpy.types.PropertyGroup):
                            description="Draw the eye point's view")
     show_points: BoolProperty(name="Points", default=True, update=overlays._redraw,
                               description="Draw the key points, and a grip's or foot's line to its seat")
+    show_plates: BoolProperty(name="Plates", default=True, update=overlays._redraw,
+                              description="Draw the widget plates with their widget, and a selected plate's hidden "
+                                          "parts")
     show_sounds: BoolProperty(name="Sounds", default=True, update=overlays._redraw,
                               description="Draw the sounds, and a selected sound's falloff")
 

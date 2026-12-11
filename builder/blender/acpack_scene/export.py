@@ -27,6 +27,7 @@ from mathutils import Matrix, Quaternion, Vector
 
 from . import checks, flightdata, lods, rig
 from .layout import exported_collections
+from .physics import plate_hides
 
 FORMAT_VERSION = 1
 SD_MAX_PX = 1024
@@ -274,6 +275,18 @@ def point_records(scene, physics) -> list:
     return out
 
 
+def plate_records(scene, physics) -> list:
+    """The widget plates (formats.md §4.1), sorted by name: the widget, the node they follow, their centre and
+    axes at rest (x along the width, z up, y out of the face), their size and the parts they hide."""
+    out = []
+    for obj in sorted((o for o in physics if o.name.startswith("Plate.") and o.type == "EMPTY"), key=lambda o: o.name):
+        out.append({"name": obj.name[6:], "widget": str(obj.get("plate.widget", "")), "node": point_node(scene, obj),
+                    "origin": point(_origin(obj)), "rotation": quat(rotation(obj.matrix_world)),
+                    "widthM": _number(obj.get("plate.widthM"), 0.08), "heightM": _number(obj.get("plate.heightM"), 0.08),
+                    "hides": plate_hides(obj)})
+    return out
+
+
 def flight_records(scene, physics, tables, params) -> dict:
     by_name = {o.name: o for o in physics}
     centre = by_name["CenterOfMass"]
@@ -323,6 +336,7 @@ def flight_records(scene, physics, tables, params) -> dict:
                 "volume": [list(p) for p in rig.pairs(obj.get("snd.volume", [0.0, 1.0, 1.0, 1.0]))],
                 "origin": point(_origin(obj)), "falloffM": _number(obj.get("snd.falloffM"))})
     flight["points"] = point_records(scene, physics)
+    flight["plates"] = plate_records(scene, physics)
     disc = by_name.get("PropellerDisc")
     if disc is not None and disc.get("fm.joint"):
         flight["propeller"] = {"joint": disc["fm.joint"],

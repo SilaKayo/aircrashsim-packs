@@ -38,6 +38,9 @@ ROLE_COLOURS = {"Weight": (0.45, 0.6, 1.0), "Thrust": (0.35, 0.95, 0.45), "Drag"
 PROPELLER = (0.8, 0.8, 1.0)
 EYE = (1.0, 1.0, 0.5)
 SOUND = (0.7, 0.6, 1.0)
+PLATE = (0.5, 1.0, 0.9)
+HIDDEN = (1.0, 0.4, 0.75)
+PLATE_FRONT_M = 0.003  # a plate drawn this far in front of its face, so the panel doesn't cover it
 POINT_COLOURS = {"Seat": (1.0, 0.75, 0.3), "Grip": (0.4, 1.0, 0.8), "Foot": (0.4, 0.8, 1.0), "Camera": EYE,
                  "Attach": (0.85, 0.85, 0.85)}
 FORCE_LENGTH_M = 1.2  # a force arrow at full scale
@@ -445,9 +448,34 @@ def _draw_point(obj, w):
         _lines([o, seat.matrix_world.translation], colour, 1.0 * w, 0.5)
 
 
+def plate_corners(obj):
+    """A plate's rectangle as drawn: its four corners (bottom left, bottom right, top right, top left, seen from the
+    front) in its local XZ plane, PLATE_FRONT_M in front of the face (local -Y)."""
+    o, x, y, z = _axes(obj)
+    centre = o - y * PLATE_FRONT_M
+    w, h = physics.get(obj, "plate.widthM") / 2.0, physics.get(obj, "plate.heightM") / 2.0
+    return [centre - x * w - z * h, centre + x * w - z * h, centre + x * w + z * h, centre - x * w + z * h]
+
+
+def hidden_parts(obj) -> list:
+    """The objects a plate hides that exist."""
+    return [bpy.data.objects[n] for n in physics.plate_hides(obj) if n in bpy.data.objects]
+
+
+def _draw_plate(obj, w):
+    corners = plate_corners(obj)
+    _lines([corners[i] for i in (0, 1, 1, 2, 2, 3, 3, 0)], PLATE, 2.0 * w)
+    _tris(corners, [(0, 1, 2), (0, 2, 3)], PLATE, 0.12 * w)
+    if obj.select_get():  # what the widget replaces
+        for part in hidden_parts(obj):
+            _lines(box_edges([part.matrix_world @ Vector(c) for c in part.bound_box]), HIDDEN, 1.5, 0.9)
+
+
 DRAW = {"mass": _draw_mass, "surface": _draw_surface, "panel": _draw_panel, "force": _draw_force,
         "strike": _draw_strike, "light": _draw_light, "propeller": _draw_propeller, "eye": _draw_eye,
-        "sound": _draw_sound, "point": _draw_point}
+        "sound": _draw_sound, "point": _draw_point, "plate": _draw_plate}
+# Kinds labelled when not selected too: a plate's widget is how plates tell apart
+ALWAYS_LABELLED = ("plate",)
 
 
 def _draw_view():
@@ -530,6 +558,10 @@ def label(obj):
             what += f" · {'left' if physics.get(obj, 'point.side') == 'L' else 'right'} · {physics.get(obj, 'point.seat')}"
         node = obj.parent.name if obj.parent is not None else ""
         return o, short, what + (f" · on {node}" if node else ""), POINT_COLOURS.get(physics.get(obj, "point.kind"), TEXT)
+    if kind.id == "plate":
+        hides = physics.plate_hides(obj)
+        size = f"{g('plate.widthM'):.3f} × {g('plate.heightM'):.3f} m"
+        return o, g("plate.widget") or f"{short} (no widget)",             size + (f" · hides {len(hides)} part{'s' if len(hides) != 1 else ''}" if hides else ""), PLATE
     if kind.id == "sound":
         mode = ("loop", "one-shot", "while changing")[int(g("snd.mode")) % 3]
         falloff = g("snd.falloffM")
@@ -546,14 +578,15 @@ def _draw_pixel():
             if not getattr(settings, kind.toggle):
                 continue
             for obj in physics.physics_objects(kind.id):
-                if not obj.select_get():
+                selected = obj.select_get()
+                if not selected and kind.id not in ALWAYS_LABELLED:
                     continue
                 at, first, second, colour = label(obj)
                 xy = location_3d_to_region_2d(region, rv3d, at)
                 if xy is None:
                     continue
-                _text(xy.x + 10, xy.y + 4, first, colour, 13)
-                if second:
+                _text(xy.x + 10, xy.y + 4, first, colour, 13 if selected else 11)
+                if second and selected:
                     _text(xy.x + 10, xy.y - 12, second, TEXT, 11)
     if settings.show_ground:
         gears = gear_legs(context.scene)
@@ -653,8 +686,10 @@ class ACPACK_GT_length(bpy.types.Gizmo):
         obj, _kind = _active()
         t = self._t(context, event)
         if obj is not None and t is not None:
-            physics.set_value(obj, self.handle.key, drag_value(self.initial, self.t0, t, self.handle.minimum,
-                                                               "PRECISE" in tweak, "SNAP" in tweak))
+            scale = self.handle.scale  # the arrow moves `scale` of the value
+            physics.set_value(obj, self.handle.key, drag_value(self.initial, self.t0 / scale, t / scale,
+                                                               self.handle.minimum, "PRECISE" in tweak,
+                                                               "SNAP" in tweak))
             context.area.header_text_set(
                 f"{obj.name} {self.handle.label}: {physics.get(obj, self.handle.key):.4f} m")
         return {"RUNNING_MODAL"}
@@ -706,7 +741,8 @@ class ACPACK_GGT_physics(bpy.types.GizmoGroup):
             # the arrow at the end of its length, pointing along it
             along = handle.along.normalized()
             turn = Vector((0.0, 0.0, 1.0)).rotation_difference(along).to_matrix().to_4x4()
-            gz.matrix_basis = frame @ Matrix.Translation(along * float(physics.get(obj, handle.key))) @ turn
+            at = along * float(physics.get(obj, handle.key)) * handle.scale
+            gz.matrix_basis = frame @ Matrix.Translation(at) @ turn
 
 
 # The panel ------------------------------------------------------------------------------------------------------------
@@ -755,7 +791,7 @@ class ACPACK_PT_physics_display(bpy.types.Panel):
 
 # The show toggles, in the panel's order: the kinds' and the ground and labels
 TOGGLES = ("show_gear", "show_ground", "show_mass", "show_surfaces", "show_forces", "show_strikes", "show_lights",
-           "show_propeller", "show_eye", "show_sounds", "show_points", "show_labels")
+           "show_propeller", "show_eye", "show_sounds", "show_points", "show_plates", "show_labels")
 CLASSES = (ACPACK_GT_length, ACPACK_GGT_physics, ACPACK_PT_physics_display)
 
 

@@ -299,10 +299,11 @@ class BinaryTest(unittest.TestCase):
         data = binary.flight_bin(_flight())
         self.assertEqual(data[:4], b"ACFL")
         _magic, major, minor, chunks = binary.read_container(data)
-        self.assertEqual((major, minor), (1, 1))  # minor 1: key points
+        self.assertEqual((major, minor), (1, 2))  # minor 1: key points, 2: widget plates
         self.assertEqual(list(chunks), ["MASS", "SURF", "FRCE", "GEAR", "STRK", "LITE", "EYEP", "TABL", "PARM",
-                                        "AXES", "SNDS", "PNTS"])  # no PROP without a propeller
+                                        "AXES", "SNDS", "PNTS", "PLTS"])  # no PROP without a propeller
         self.assertEqual(binary.read_points(chunks["PNTS"]), [])
+        self.assertEqual(binary.read_plates(chunks["PLTS"]), [])
         self.assertEqual(len(chunks["MASS"]), 4 + 12 + 12)
         surf = binary.Reader(chunks["SURF"])
         self.assertEqual(surf.u32(), 2)
@@ -328,6 +329,15 @@ class BinaryTest(unittest.TestCase):
                           "tags": ["yoke", "left"]})
         self.assertAlmostEqual(point["origin"][1], -0.3, places=6)
         self.assertEqual(point["rotation"], [0, 0, 0, 1])
+
+    def test_plates_round_trip(self):
+        plate = {"name": "Airspeed", "widget": "AirspeedIndicator", "node": "PanelLeft", "origin": [1.5, -0.3, 0.75],
+                 "rotation": [0, 0, 0, 1], "widthM": 0.08, "heightM": 0.0625, "hides": ["AsiFace", "AsiNeedle"]}
+        _magic, _major, _minor, chunks = binary.read_container(binary.flight_bin(dict(_flight(), plates=[plate])))
+        back = binary.read_plates(chunks["PLTS"])[0]
+        self.assertEqual({k: back[k] for k in ("name", "widget", "node", "hides", "rotation", "heightM")},
+                         {k: plate[k] for k in ("name", "widget", "node", "hides", "rotation", "heightM")})
+        self.assertAlmostEqual(back["widthM"], 0.08, places=6)
 
     def test_refuses_bad_values(self):
         flight = _flight()

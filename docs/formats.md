@@ -240,6 +240,17 @@ The physical layout and the numbers our per-surface flight model needs. Position
 | `seat` | string | the Seat point a grip or foot belongs to; empty otherwise |
 | `tags` | list of strings | free words for the app (`boarding`, `left`…) |
 
+**Widget plates**: rectangles on the cockpit where the app draws one of its cockpit widgets in place of the model's own gauge, the gauge's face and needles hidden. The model keeps them, a complete aircraft without our widgets. A plate's rotation turns x along its width to the viewer's right, z up its face and y out of the face, towards the viewer:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | AirspeedIndicator… |
+| `widget` | string | the app's cockpit widget id (`AirspeedIndicator`, `Altimeter`…) |
+| `node` | string | the GLB node the plate moves with, or empty for the aircraft itself |
+| `origin`, `rotation` | vec3, quat | the plate's centre, on its face, and its axes |
+| `widthM`, `heightM` | f32 | its size |
+| `hides` | list of strings | the GLB nodes the widget replaces |
+
 ### 4.2 Tables
 
 Named tables, each 1D or 2D, with breakpoints and values as f32 and the units of each axis stated:
@@ -303,7 +314,7 @@ chunks        chunkCount × { id: 4 bytes, size: u32, data: size bytes }
 - **vec3** is three f32; a **quat** is a rotation (§1) as a quaternion (x, y, z, w) of f32.
 - **Lists** are a u32 count followed by the items. A **map** is a list of pairs of f32 (input, output).
 - A reader skips chunks whose id it doesn't know. A new optional chunk raises `minor`; anything that changes how an existing chunk is read raises `major`.
-- Each file counts its own `minor`: rig.bin is at 0, flight.bin at 1 (1 added `PNTS`).
+- Each file counts its own `minor`: rig.bin is at 0, flight.bin at 2 (1 added `PNTS`, 2 `PLTS`).
 
 rig.bin holds one chunk; flight.bin holds its chunks in this order, `PROP` only when the aircraft has a propeller. Each chunk is listed with its fields in the order they are written:
 
@@ -323,6 +334,7 @@ rig.bin holds one chunk; flight.bin holds its chunks in this order, `PROP` only 
 | | `AXES` | list of command axes: `name` string, `instances` u8, `min`, `max` f32, `center` u8, `deflectionRate`, `deflectionRateGain`, `returnRate`, `stepSize` f32, `momentary` u8 |
 | | `SNDS` | list of sounds: `name` string, `source` string, `channel` string, `mode` u8, `trigger` f32, `pitch` map, `volume` map, `origin` vec3, `falloffM` f32 |
 | | `PNTS` | list of key points, sorted by name: `name`, `kind`, `node` strings, `origin` vec3, `rotation` quat, `role`, `side`, `seat` strings, `tags` list of strings |
+| | `PLTS` | list of widget plates, sorted by name: `name`, `widget`, `node` strings, `origin` vec3, `rotation` quat, `widthM`, `heightM` f32, `hides` list of strings |
 
 ## 6. Source Manifests and Notices
 

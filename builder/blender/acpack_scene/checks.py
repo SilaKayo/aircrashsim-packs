@@ -209,6 +209,26 @@ def check_points(scene, physics, out: _Findings):
                                          "at runtime it follows the aircraft, not that part", [obj.name])
 
 
+def check_plates(scene, physics, out: _Findings):
+    """Widget plates: a widget named, every hidden part an exported object (one plate's each), the parent exported."""
+    exported = {o.name for c in exported_collections(scene) for o in c.objects}
+    hidden_by = {}
+    for obj in sorted((o for o in physics if o.name.startswith("Plate.") and o.type == "EMPTY"), key=lambda o: o.name):
+        if not str(obj.get("plate.widget", "")).strip():
+            out.add("plates", "error", f"{obj.name}: no plate.widget", [obj.name])
+        for part in [n.strip() for n in str(obj.get("plate.hides", "")).split(",") if n.strip()]:
+            if part not in exported:
+                out.add("plates", "error", f"{obj.name} hides {part}, which isn't in Exterior or Cockpit", [obj.name])
+            elif part in hidden_by:
+                out.add("plates", "warning", f"{part} is hidden by {hidden_by[part]} and {obj.name}",
+                        [obj.name, hidden_by[part]])
+            else:
+                hidden_by[part] = obj.name
+        if obj.parent is not None and obj.parent.name not in exported:
+            out.add("plates", "warning", f"{obj.name} is parented to {obj.parent.name}, which isn't exported: "
+                                         "at runtime it follows the aircraft, not that part", [obj.name])
+
+
 def _material_images(material):
     if material is None or not material.use_nodes:
         return []
@@ -481,6 +501,7 @@ def run(scene, blend_dir) -> list:
     check_physics(physics, joints, out)
     check_flight(physics, out)
     check_points(scene, physics, out)
+    check_plates(scene, physics, out)
     check_uvs(main, out)
     check_lods(scene, out)
     check_images(objects, blend_dir, out)

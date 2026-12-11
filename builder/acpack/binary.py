@@ -7,7 +7,7 @@ from the records the Blender exporter puts in pack-data.json (already in the pac
 import struct
 
 MAJOR, MINOR = 1, 0
-FLIGHT_MINOR = 1  # 1: the PNTS chunk (key points)
+FLIGHT_MINOR = 2  # 1: the PNTS chunk (key points); 2: the PLTS chunk (widget plates)
 KINDS = ("rotate", "translate", "spin")
 POLAR_FIELDS = ("liftSlopePerDeg", "zeroLiftAlphaDeg", "stallAlphaDeg", "postStallLiftFraction", "postStallWidthDeg",
                 "profileCd", "postStallCd", "oswald", "cm0")
@@ -279,6 +279,17 @@ def _point(w, p):
     w.items(p.get("tags", []), lambda w2, tag: w2.string(tag))
 
 
+def _plate(w, p):
+    w.string(p["name"])
+    w.string(p["widget"])
+    w.string(p["node"])
+    w.vec3(p["origin"])
+    w.quat(p["rotation"])
+    w.f32(p["widthM"])
+    w.f32(p["heightM"])
+    w.items(p.get("hides", []), lambda w2, part: w2.string(part))
+
+
 def flight_bin(flight: dict) -> bytes:
     chunks = [(b"MASS", _chunk(_mass, flight["mass"])),
               (b"SURF", _chunk(lambda w, v: w.items(v, _surface), flight["surfaces"])),
@@ -293,7 +304,8 @@ def flight_bin(flight: dict) -> bytes:
                (b"PARM", _chunk(lambda w, v: w.items(sorted(v.items()), _param), flight["params"])),
                (b"AXES", _chunk(lambda w, v: w.items(list(v.items()), _axis), flight["axes"])),
                (b"SNDS", _chunk(lambda w, v: w.items(v, _sound), flight["sounds"])),
-               (b"PNTS", _chunk(lambda w, v: w.items(v, _point), flight.get("points", [])))]
+               (b"PNTS", _chunk(lambda w, v: w.items(v, _point), flight.get("points", []))),
+               (b"PLTS", _chunk(lambda w, v: w.items(v, _plate), flight.get("plates", [])))]
     return container(b"ACFL", chunks, FLIGHT_MINOR)
 
 
@@ -373,3 +385,16 @@ def read_points(data: bytes) -> list:
     if not r.done():
         raise ValueError("PNTS: bytes left after the points")
     return points
+
+
+def read_plates(data: bytes) -> list:
+    r = Reader(data)
+    plates = []
+    for _ in range(r.u32()):
+        plate = {"name": r.string(), "widget": r.string(), "node": r.string(), "origin": r.vec3(),
+                 "rotation": list(r.raw("4f")), "widthM": r.f32(), "heightM": r.f32()}
+        plate["hides"] = [r.string() for _ in range(r.u32())]
+        plates.append(plate)
+    if not r.done():
+        raise ValueError("PLTS: bytes left after the plates")
+    return plates

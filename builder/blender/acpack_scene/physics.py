@@ -19,6 +19,10 @@ FORWARD, UP, PORT = layout.FORWARD, layout.UP, layout.PORT
 EVENTS = ("event.stallWarning", "event.touchdown", "event.gearScrape", "event.crash", "event.brake")
 BLINKS = ("beacon", "strobe")
 STRIKE_PARTS = ("WingTipL", "WingTipR", "Fin", "Tail", "Propeller", "CockpitTop")
+# The app's cockpit widgets a plate can show (the ones a light single's panel has); any other id may be typed
+WIDGETS = ("AirspeedIndicator", "AttitudeIndicator", "Altimeter", "HeadingIndicator", "VerticalSpeedIndicator",
+           "Tachometer")
+PLATE_SIZE_M = 0.08  # a 3 1/8 in instrument's face
 
 
 # Fields ---------------------------------------------------------------------------------------------------------------
@@ -101,6 +105,25 @@ def _search_sounds(self, context, text):
 def _search_seats(self, context, text):
     return sorted(o.name[6:] for o in physics_objects("point", visible=False)
                   if o.get("point.kind") == "Seat" and text.lower() in o.name.lower())
+
+
+def _search_widgets(self, context, text):
+    used = {str(o.get("plate.widget", "")) for o in physics_objects("plate", visible=False)}
+    return sorted(w for w in {*WIDGETS, *used} if w and text.lower() in w.lower())
+
+
+def _search_parts(self, context, text):
+    """The parts a plate hides, separated by commas: the Exterior and Cockpit objects, completing the last name."""
+    done, _comma, last = text.rpartition(",")
+    head = [n.strip() for n in done.split(",") if n.strip()]
+    names = sorted({o.name for c in layout.exported_collections(context.scene) for o in c.objects} - set(head))
+    prefix = ", ".join(head) + (", " if head else "")
+    return [prefix + n for n in names if last.strip().lower() in n.lower()]
+
+
+def plate_hides(obj) -> list:
+    """The parts a plate hides, from its comma-separated plate.hides."""
+    return [n.strip() for n in str(obj.get("plate.hides", "")).split(",") if n.strip()]
 
 
 POINT_KINDS = (("Seat", "Seat", "where a character sits: its origin the character's root as posed"),
@@ -206,6 +229,13 @@ FIELDS = {f.key: f for f in (
     Field("point.seat", "Seat", "string", "", search=_search_seats,
           show=lambda o: o.get("point.kind") in ("Grip", "Foot"), description="the Seat point this limb belongs to"),
     Field("point.tags", "Tags", "string", "", description="free words, separated by commas"),
+    # Widget plates
+    Field("plate.widget", "Widget", "string", "", search=_search_widgets,
+          description="the cockpit widget the app draws on the plate"),
+    Field("plate.widthM", "Width", "float", PLATE_SIZE_M, "LENGTH", 0.005, description="the plate's width"),
+    Field("plate.heightM", "Height", "float", PLATE_SIZE_M, "LENGTH", 0.005, description="the plate's height"),
+    Field("plate.hides", "Hides", "string", "", search=_search_parts,
+          description="the cockpit parts the widget replaces (the gauge's face and needles), separated by commas"),
 )}
 
 
@@ -214,16 +244,19 @@ FIELDS = {f.key: f for f in (
 class Handle:
     """A length dragged in the viewport: the field, its label, the local axis it runs along, its minimum."""
 
-    def __init__(self, key, label, along, minimum, colour):
+    def __init__(self, key, label, along, minimum, colour, scale=1.0):
+        """`scale`: where the arrow sits for a value, as a share of it (0.5 for a size centred on the origin)."""
         self.key, self.label, self.along, self.minimum, self.colour = key, label, Vector(along), minimum, colour
+        self.scale = scale
 
 
 class Kind:
     def __init__(self, id, label, prefix, toggle, fields, single=False, mesh=False, display="ARROWS", size=0.3,
-                 presets=(), handles=(), icon="EMPTY_AXIS"):
+                 presets=(), handles=(), icon="EMPTY_AXIS", axes=None):
         self.id, self.label, self.prefix, self.toggle, self.fields = id, label, prefix, toggle, fields
         self.single, self.mesh, self.display, self.size = single, mesh, display, size
         self.presets, self.handles, self.icon = presets, handles, icon
+        self.axes = axes or (FORWARD, UP)  # a new object's local X and Z when its preset doesn't say
 
     def matches(self, obj) -> bool:
         if obj is None or (obj.type == "MESH") != self.mesh or (obj.type != "MESH" and obj.type != "EMPTY"):
@@ -297,6 +330,12 @@ KINDS = (
                   *(_preset(f"Pilot{limb}{side}", **{"point.kind": kind, "point.side": side, "point.seat": "Pilot"})
                     for limb, kind in (("Hand", "Grip"), ("Foot", "Foot")) for side in "LR"),
                   _preset("Camera", **{"point.kind": "Camera"})), icon="EMPTY_ARROWS"),
+    Kind("plate", "Widget Plate", "Plate", "show_plates",
+         _f("plate.widget", "plate.widthM", "plate.heightM", "plate.hides"), display="PLAIN_AXES", size=0.02,
+         presets=tuple(_preset(w, x=-PORT, z=UP, **{"plate.widget": w}) for w in WIDGETS),
+         handles=(Handle("plate.widthM", "width", (1, 0, 0), 0.005, (0.5, 1.0, 0.9), scale=0.5),
+                  Handle("plate.heightM", "height", (0, 0, 1), 0.005, (0.5, 1.0, 0.9), scale=0.5)),
+         icon="MESH_PLANE", axes=(-PORT, UP)),
     Kind("sound", "Sound", "Sound", "show_sounds",
          _f("snd.source", "snd.channel", "snd.mode", "snd.trigger", "snd.falloffM"), display="PLAIN_AXES", size=0.2,
          handles=(Handle("snd.falloffM", "falloff", (1, 0, 0), 0.0, (0.7, 0.6, 1.0)),), icon="SPEAKER"),
@@ -431,7 +470,7 @@ def add_object(context, kind_id, name="", surface=None):
         matrix = parent.matrix_world.normalized().to_3x3().to_4x4()
         matrix.translation = at
     else:
-        matrix = layout.frame(preset["x"] if preset else FORWARD, preset["z"] if preset else UP, at)
+        matrix = layout.frame(preset["x"] if preset else kind.axes[0], preset["z"] if preset else kind.axes[1], at)
     physics = layout.ensure_collections(context.scene)["Physics"]
     if kind.mesh:
         half = (0.5, 1.0, 0.02) if kind.id == "panel" else (0.3, 0.3, 0.3)
