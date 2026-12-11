@@ -183,6 +183,8 @@ def run_import(aircraft_dir: Path, config: dict, pins: dict, out: Path, links_pa
         "texts": {"fm.params.json": json.dumps(params, indent=2) + "\n",
                   "fm.tables.json": json.dumps(flight["tables"], indent=1) + "\n"},
     }
+    if config.get("textureSets"):
+        plan["texts"]["painter.sets.json"] = json.dumps(config["textureSets"], indent=2) + "\n"
     write_json(plan, out / "scene-plan.json")
 
     report = {

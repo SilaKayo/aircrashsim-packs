@@ -6,8 +6,9 @@ which writes the binary files, the ZIPs and the manifest.
     <out>/
       pack-data.json            the rig and flight records in the pack frame, the files' licenses
       common/                   exterior_lod0.glb..., cockpit.glb, sounds/
-      pc/textures/<livery>/     the liveries at full size
-      mobile/textures/<livery>/ the liveries at most `pack.mobileMaxPx` (1024) on a side
+      hd/textures/<livery>/     the liveries at full size
+      sd/textures/<livery>/     the liveries at most `pack.sdMaxPx` (1024) on a side, or a texture set's own
+                                painter.sdSize
 
 The scene must validate (checks.py) without errors. GLBs are Blender's glTF export of each exported collection, with
 custom properties as extras and each image referenced by its file name, resolved against the livery's folder.
@@ -26,7 +27,7 @@ from mathutils import Matrix, Quaternion, Vector
 from . import checks, flightdata, rig
 
 FORMAT_VERSION = 1
-MOBILE_MAX_PX = 1024
+SD_MAX_PX = 1024
 # The flight model's own defaults (the app's gear leg), written where a Gear.* object doesn't set the field.
 GEAR_DEFAULTS = {"reboundDampingScale": 1.0, "bumpStopEngageFraction": 0.75, "bumpStopStiffnessRatio": 4.0,
                  "frictionMu": 0.7, "rollingResistance": 0.02, "corneringStiffnessPerLoad": 8.0,
@@ -322,6 +323,21 @@ def _used_image_files(scene, blend_dir: Path):
     return files
 
 
+def _sd_caps(images: dict, default: int) -> dict:
+    """Per image file the sd flavor's largest side: pack.sdMaxPx, or the painter.sdSize of a material
+    using it (a texture set given its own sd size; the largest when several use the image)."""
+    from .painter import SD_SIZE_PROP
+    own = {}
+    for material in bpy.data.materials:
+        if SD_SIZE_PROP in material and material.use_nodes:
+            for node in material.node_tree.nodes:
+                if node.type == "TEX_IMAGE" and node.image is not None:
+                    for name, image in images.items():
+                        if image == node.image:
+                            own[name] = max(own.get(name, 0), int(material[SD_SIZE_PROP]))
+    return {name: own.get(name, default) for name in images}
+
+
 def _scaled_copy(source: Path, target: Path, max_px: int):
     image = bpy.data.images.load(str(source), check_existing=False)
     try:
@@ -381,17 +397,17 @@ def export_content(context, out: Path, blend_dir: Path = None) -> dict:
     if images:
         default = _image_path(next(iter(images.values())), blend_dir).parent.name
         liveries = [default] + sorted(p.name for p in textures.iterdir() if p.is_dir() and p.name != default)
-    max_px = int(scene.get("pack.mobileMaxPx", MOBILE_MAX_PX))
+    caps = _sd_caps(images, int(scene.get("pack.sdMaxPx", SD_MAX_PX)))
     for livery in liveries:
-        for flavor in ("pc", "mobile"):
+        for flavor in ("hd", "sd"):
             folder = out / flavor / "textures" / livery
             folder.mkdir(parents=True, exist_ok=True)
             for name in sorted(images):
                 source = textures / livery / name
-                if flavor == "pc":
+                if flavor == "hd":
                     shutil.copyfile(source, folder / name)
                 else:
-                    _scaled_copy(source, folder / name, max_px)
+                    _scaled_copy(source, folder / name, caps[name])
         for name, image in images.items():
             tagged = image.get("src.license") if livery == liveries[0] else None
             files[f"textures/{livery}/{name}"] = {"license": tagged or license_id}

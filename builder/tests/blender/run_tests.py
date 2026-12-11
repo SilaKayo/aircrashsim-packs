@@ -24,7 +24,7 @@ BUILDER = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BUILDER / "blender"))
 sys.path.insert(0, str(BUILDER))
 import acpack_scene  # noqa: E402
-from acpack_scene import checks, export, layout, licenses, normalize, painter, rig  # noqa: E402
+from acpack_scene import checks, export, layout, licenses, normalize, painter, rig, unwrap  # noqa: E402
 from acpack import binary, pack  # noqa: E402
 from acpack import licenses as builder_licenses  # noqa: E402
 
@@ -330,7 +330,7 @@ class ExportTest(Base):
     def aircraft(self, folder: Path):
         self.prepared()
         self.scene["pack.id"] = "Tiny"
-        self.scene["pack.mobileMaxPx"] = 2
+        self.scene["pack.sdMaxPx"] = 2
         image_path = folder / "textures" / "default" / "skin.png"
         image_path.parent.mkdir(parents=True)
         image = bpy.data.images.new("skin.png", 4, 4)
@@ -399,10 +399,10 @@ class ExportTest(Base):
 
             result = pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1")
             out = result["folder"]
-            self.assertEqual(sorted(p.name for p in out.iterdir()), ["Tiny-mobile.zip", "Tiny-pc.zip",
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["Tiny-hd.zip", "Tiny-sd.zip",
                                                                      "manifest.json"])
             self.assertEqual(result["manifest"]["license"], licenses.OWN_LICENSE)
-            with zipfile.ZipFile(out / "Tiny-pc.zip") as archive:
+            with zipfile.ZipFile(out / "Tiny-hd.zip") as archive:
                 names = archive.namelist()
                 self.assertEqual(names, sorted(names))
                 self.assertTrue({"pack.json", "rig.bin", "flight.bin", "COPYING", "NOTICE.md", "exterior_lod0.glb",
@@ -412,7 +412,7 @@ class ExportTest(Base):
                 self.assertIn("`sounds/engine.wav`, CC0-1.0, by A. Recordist", notice)
                 self.assertNotIn("## Upstream", notice)
                 pack_json = json.loads(archive.read("pack.json"))
-                self.assertEqual(pack_json["flavor"], "pc")
+                self.assertEqual(pack_json["flavor"], "hd")
                 listed = {f["path"]: f for f in pack_json["files"]}
                 self.assertEqual(listed["sounds/engine.wav"]["license"], "CC0-1.0")
                 self.assertNotIn("pack.json", listed)
@@ -427,14 +427,26 @@ class ExportTest(Base):
                                                 "TABL", "PARM", "AXES", "SNDS"])
                 mass = binary.Reader(chunks["MASS"])
                 self.assertAlmostEqual(mass.f32(), 1000.0)
-            with zipfile.ZipFile(out / "Tiny-mobile.zip") as archive:
+            with zipfile.ZipFile(out / "Tiny-sd.zip") as archive:
                 skin = archive.read("textures/default/skin.png")
-                self.assertEqual(struct.unpack(">II", skin[16:24]), (2, 2))  # scaled to pack.mobileMaxPx
+                self.assertEqual(struct.unpack(">II", skin[16:24]), (2, 2))  # scaled to pack.sdMaxPx
 
             again = pack.build_pack(folder / "content", self.INFO, None, folder / "staging2", "1")
-            self.assertEqual((out / "Tiny-pc.zip").read_bytes(), (again["folder"] / "Tiny-pc.zip").read_bytes())
+            self.assertEqual((out / "Tiny-hd.zip").read_bytes(), (again["folder"] / "Tiny-hd.zip").read_bytes())
             with self.assertRaises(pack.PackError):  # a version is never rewritten
                 pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1")
+
+    def test_sd_size_per_texture_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.aircraft(folder)
+            images = export._used_image_files(self.scene, folder)
+            self.assertEqual(export._sd_caps(images, 2), {"skin.png": 2})  # pack.sdMaxPx
+            bpy.data.materials["Skin"]["painter.sdSize"] = 4
+            self.assertEqual(export._sd_caps(images, 2), {"skin.png": 4})  # the set's own
+            export.export_content(bpy.context, folder / "content", folder)
+            skin = (folder / "content" / "sd" / "textures" / "default" / "skin.png").read_bytes()
+            self.assertEqual(struct.unpack(">II", skin[16:24]), (4, 4))
 
     def test_gpl_pack_has_source(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -453,7 +465,7 @@ class ExportTest(Base):
                 self.assertTrue({"Tiny/SOURCE.md", "Tiny/NOTICE.md", "Tiny/pack-info.json",
                                  "Tiny/textures/default/skin.png", "Tiny/sounds/engine.wav"} <= names)
                 self.assertNotIn("Tiny/Tiny.blend1", names)
-            with zipfile.ZipFile(result["folder"] / "Tiny-pc.zip") as archive:
+            with zipfile.ZipFile(result["folder"] / "Tiny-hd.zip") as archive:
                 self.assertIn(b"GNU GENERAL PUBLIC LICENSE", archive.read("COPYING"))
 
     def test_operator_and_folder_guard(self):
@@ -518,9 +530,20 @@ class PainterTest(Base):
             self.assertEqual((sidecar["mesh"], sidecar["high"], sidecar["project"], sidecar["normalFormat"]),
                              ("Tiny_low.fbx", "Tiny_high.fbx", "Tiny.spp", "OpenGL"))
             self.assertEqual(sidecar["liveries"], ["default"])
+            self.assertEqual((sidecar["liveryGroups"], sidecar["baseGroup"]),
+                             ({"default": "Livery.default"}, "Livery.default"))
             preset = json.loads((out / "aircraft-pack-export.json").read_text(encoding="utf-8"))
             self.assertEqual([m["fileName"] for m in preset["maps"]],
                              ["$textureSet_BaseColor", "$textureSet_Normal", "$textureSet_ORM"])
+            # Every livery a Livery.* group, the Base layer in the first one's; livery names are folder names
+            self.scene["painter.liveries"] = "Kayo, default"
+            sent = painter.send(bpy.context, folder)
+            self.assertEqual((sent["liveryGroups"], sent["baseGroup"]),
+                             ({"Kayo": "Livery.Kayo", "default": "Livery.default"}, "Livery.Kayo"))
+            self.scene["painter.liveries"] = "Kayo/Air"
+            with self.assertRaises(painter.PainterError):
+                painter.send(bpy.context, folder)
+            del self.scene["painter.liveries"]
             # The scene is as it was
             self.assertTrue({"Body", "Elevator", "Blade"} <= set(bpy.data.objects.keys()))
             self.assertTrue(bpy.data.objects["Blade"].hide_get())
@@ -584,6 +607,113 @@ class PainterTest(Base):
             self.assertEqual(skin.surface_render_method, "BLENDED")
             with self.assertRaises(painter.PainterError):
                 painter.load_textures(self.scene, folder, "night")
+
+
+class UnwrapTest(Base):
+    """Unwrap for Painter on a source-like model: two materials into one set, tiled UVs, a face modelled twice."""
+
+    def model(self, folder: Path):
+        self.prepared()
+        upstream = folder / "textures" / "upstream" / "paint.png"
+        _png(upstream, (0.2, 0.4, 0.9, 1.0))
+        image = bpy.data.images.load(str(upstream))
+        image["src.license"] = "GPL-2.0-or-later"
+        painted = bpy.data.materials.new("hull.paint")
+        painted.use_nodes = True
+        texture = painted.node_tree.nodes.new("ShaderNodeTexImage")
+        texture.image = image
+        painted.node_tree.links.new(texture.outputs["Color"],
+                                    painted.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+        plain = bpy.data.materials.new("hull.plain")
+        plain.use_nodes = True
+        plain.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (1, 0, 0, 1)
+        cube = [(x, y, z) for x in (-0.5, 0.5) for y in (-1, 1) for z in (0, 1)]
+        faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+        tiled = [(u * 3.0, v * 3.0) for _f in faces for u, v in ((0, 0), (1, 0), (1, 1), (0, 1))]
+        body = _mesh("Body", cube, faces, uvs=tiled)
+        body.data.materials.append(painted)
+        body.data.materials.append(plain)
+        body.data.polygons[5].material_index = 1
+        # A panel modelled twice on the same vertices, as source models do
+        panel = _mesh("Panel", [(1, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0)], [(0, 1, 2, 3), (0, 1, 2, 3)],
+                      uvs=[(0, 0), (1, 0), (1, 1), (0, 1)] * 2)
+        panel.data.materials.append(painted)
+        self.scene["pack.license"] = "GPL-2.0-or-later"
+        body["src.license"] = panel["src.license"] = "GPL-2.0-or-later"
+        bpy.ops.wm.save_as_mainfile(filepath=str(folder / "Hull.blend"))
+        return body, panel
+
+    def test_sets_suggested_then_unwrapped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            body, panel = self.model(folder)
+            source_uvs = [tuple(d.uv) for d in body.data.uv_layers[0].data]
+            self.assertEqual(bpy.ops.acpack.unwrap_for_painter(), {"CANCELLED"})  # wrote a suggestion first
+            self.assertEqual(json.loads(bpy.data.texts[unwrap.SETS_TEXT].as_string()), {"hull": ["hull.*"]})
+            bpy.data.texts[unwrap.SETS_TEXT].clear()
+            bpy.data.texts[unwrap.SETS_TEXT].write(json.dumps({"Other": ["wing.*"]}))
+            with self.assertRaises(unwrap.UnwrapError):  # hull.* matches no set
+                unwrap.unwrap(bpy.context, folder)
+            bpy.data.texts[unwrap.SETS_TEXT].clear()
+            bpy.data.texts[unwrap.SETS_TEXT].write(json.dumps({"Hull": {"materials": ["HULL.*"], "size": 3000}}))
+            with self.assertRaises(unwrap.UnwrapError):  # not a size the bake takes
+                unwrap.unwrap(bpy.context, folder)
+            bpy.data.texts[unwrap.SETS_TEXT].clear()
+            # case ignored; the set at a size of its own
+            bpy.data.texts[unwrap.SETS_TEXT].write(json.dumps({"Hull": {"materials": ["HULL.*"], "size": 512,
+                                                                         "sdSize": 1024}}))
+
+            result = unwrap.unwrap(bpy.context, folder, size=64)  # bakes by default, the set at its own size
+            self.assertEqual(result["sets"]["Hull"]["size"], 512)
+            self.assertEqual(tuple(bpy.data.images["Hull_BaseColor.png"].size), (512, 512))
+            self.assertEqual(result["sets"]["Hull"]["materials"], 2)
+            self.assertEqual(result["sets"]["Hull"]["overlapsLeft"], 0)
+            self.assertGreaterEqual(result["sets"]["Hull"]["separatedFaces"], 1)  # the panel's second copy
+            self.assertEqual(result["moved"], ["upstream"])
+            for obj in (body, panel):
+                self.assertEqual([s.material.name for s in obj.material_slots], ["Hull"])
+                self.assertEqual([layer.name for layer in obj.data.uv_layers], ["UVMap", "Source"])
+            self.assertEqual([tuple(d.uv) for d in body.data.uv_layers["Source"].data], source_uvs)
+            findings = checks.run(self.scene, folder)
+            self.assertEqual([f for f in _errors(findings) if f["check"] in ("uvs", "images", "liveries")], [])
+
+            baked = folder / "painter" / "source" / "Hull_BaseColor.png"
+            self.assertTrue(baked.is_file())
+            self.assertTrue((folder / "textures" / "default" / "Hull_BaseColor.png").is_file())
+            self.assertTrue((folder / "painter" / "source" / "upstream" / "paint.png").is_file())
+            self.assertFalse((folder / "textures" / "upstream").exists())
+            image = bpy.data.images["Hull_BaseColor.png"]
+            self.assertEqual(image["src.license"], "GPL-2.0-or-later")
+            pixels = list(image.pixels)
+            colours = {(round(pixels[i], 1), round(pixels[i + 1], 1), round(pixels[i + 2], 1))
+                       for i in range(0, len(pixels), 4)}
+            self.assertIn((0.2, 0.4, 0.9), colours)  # the upstream image, read through Source
+            self.assertIn((1.0, 0.0, 0.0), colours)  # the plain material's colour
+
+            self.assertEqual(bpy.data.materials["Hull"]["painter.sdSize"], 1024)
+            bpy.data.texts[unwrap.SETS_TEXT].clear()
+            bpy.data.texts[unwrap.SETS_TEXT].write(json.dumps({"Hull": {"materials": ["HULL.*"], "size": 512}}))
+            again = unwrap.unwrap(bpy.context, folder)
+            self.assertEqual((again["sets"], again["skipped"]), ({}, ["Hull"]))
+            self.assertNotIn("painter.sdSize", bpy.data.materials["Hull"])  # follows the text, no new unwrap
+            self.assertEqual(bpy.ops.acpack.send_to_painter(), {"FINISHED"})
+            sidecar = json.loads(next((folder / "painter").glob("*.painter.json")).read_text(encoding="utf-8"))
+            self.assertEqual(sidecar["baseImages"], {"Hull": "source/Hull_BaseColor.png"})
+            self.assertEqual(sidecar["resolutions"], {"Hull": 512})
+
+    def test_without_bake(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            body, _panel = self.model(folder)
+            bpy.data.texts.new(unwrap.SETS_TEXT).write(json.dumps({"Hull": ["hull.*"]}))
+            unwrap.unwrap(bpy.context, folder, bake=False)
+            hull = bpy.data.materials["Hull"]
+            self.assertFalse([n for n in hull.node_tree.nodes if n.type == "TEX_IMAGE"])
+            self.assertFalse((folder / "painter" / "source" / "Hull_BaseColor.png").exists())
+            self.assertEqual(bpy.ops.acpack.send_to_painter(), {"FINISHED"})
+            sidecar = json.loads(next((folder / "painter").glob("*.painter.json")).read_text(encoding="utf-8"))
+            self.assertEqual(sidecar["textureSets"], ["Hull"])
+            self.assertEqual(sidecar["baseImages"], {})
 
 
 if __name__ == "__main__":

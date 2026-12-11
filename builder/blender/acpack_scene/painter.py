@@ -9,10 +9,13 @@
       <id>.painter.json          what Painter needs: the files, the texture sets, the liveries, the normal format
       aircraft-pack-export.json  the export preset: per texture set <Material>_BaseColor (opacity in alpha),
                                  <Material>_Normal (OpenGL) and <Material>_ORM (occlusion, roughness, metallic)
+      source/<Set>_BaseColor.png the source look baked onto the new UVs by Unwrap for Painter: the project's Base layers
       <id>.spp                   Painter's project, made from <id>_low.fbx
 
-Painter exports one livery at a time into textures/<livery>/, the others' layer groups hidden. Load Painter Textures
-then wires every material to its three files there.
+Each livery is a root layer group Livery.<livery> in every texture set, the source look's Base layer at the bottom of
+the first livery's; layers outside the Livery.* groups are shared by every livery. Painter exports one livery at a
+time into textures/<livery>/, the other Livery.* groups hidden. Load Painter Textures then wires every material to its
+three files there.
 """
 
 import json
@@ -25,6 +28,9 @@ import bpy
 from . import layout
 
 FOLDER = "painter"
+SOURCE = "source"
+SIZE_PROP = "painter.size"  # on a material: its texture set's size in Painter, set by Unwrap for Painter
+SD_SIZE_PROP = "painter.sdSize"  # on a material: its textures' largest side in the sd flavor
 MAPS = ("BaseColor", "Normal", "ORM")
 PRESET = Path(__file__).with_name("painter-export-preset.json")
 PRESET_NAME = "aircraft-pack-export.json"
@@ -34,6 +40,8 @@ LOW, HIGH = "_low", "_high"
 # Texture set names become file names
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.\-]+$")
 GLTF_OUTPUT = "glTF Material Output"
+# A livery's root layer group in Painter: Livery.<livery>
+LIVERY_PREFIX = "Livery."
 
 
 class PainterError(ValueError):
@@ -46,9 +54,15 @@ def pack_id(scene) -> str:
 
 def liveries(scene) -> list:
     """The liveries painted in Painter: scene property painter.liveries (names separated by spaces or commas), else
-    just "default". Each but the first is a root layer group of that name in every texture set."""
+    just "default". The first is the default livery. Each is a root layer group Livery.<livery> in every texture
+    set (livery_group)."""
     names = str(scene.get("painter.liveries") or "").replace(",", " ").split()
     return names or ["default"]
+
+
+def livery_group(livery: str) -> str:
+    """The livery's root layer group in Painter."""
+    return LIVERY_PREFIX + livery
 
 
 def low_meshes(scene) -> list:
@@ -99,6 +113,13 @@ def _export_fbx(context, collections, objects, path: Path, suffix: str):
             obj.name = name
 
 
+def base_images(folder: Path, sets) -> dict:
+    """Per texture set its source look baked by Unwrap for Painter (source/<Set>_BaseColor.png), relative to the
+    painter folder: the project's Base layers."""
+    return {name: f"{SOURCE}/{name}_BaseColor.png" for name in sets
+            if (folder / SOURCE / f"{name}_BaseColor.png").is_file()}
+
+
 def send(context, blend_dir: Path) -> dict:
     """painter/<id>_low.fbx, <id>_high.fbx when Bake.High has meshes, the sidecar and the export preset. Returns the
     sidecar with the warnings (meshes without UVs or materials)."""
@@ -110,6 +131,10 @@ def send(context, blend_dir: Path) -> dict:
     unsafe = [name for name in sets if not SAFE_NAME.match(name)]
     if unsafe:
         raise PainterError(f"material names become file names; use letters, digits, '_', '.', '-': {unsafe[:5]}")
+    names = liveries(scene)
+    unsafe = [name for name in names if not SAFE_NAME.match(name)]
+    if unsafe:
+        raise PainterError(f"livery names become folder names; use letters, digits, '_', '.', '-': {unsafe[:5]}")
     warnings = [f"{obj.name}: no UV map; Painter needs one" for obj in meshes if not obj.data.uv_layers]
     warnings += [f"{obj.name}: no material; Painter gives it a default texture set" for obj in meshes
                  if not any(slot.material for slot in obj.material_slots)]
@@ -134,8 +159,12 @@ def send(context, blend_dir: Path) -> dict:
 
     sidecar = {
         "mesh": f"{root}{LOW}.fbx", "high": high_file, "project": f"{root}.spp", "normalFormat": NORMAL_FORMAT,
-        "exportPreset": PRESET_NAME, "textureSets": sets, "liveries": liveries(scene),
+        "exportPreset": PRESET_NAME, "textureSets": sets, "liveries": names,
+        "liveryGroups": {name: livery_group(name) for name in names},
         "textures": "../textures/<livery>/", "maps": [f"<textureSet>_{m}.png" for m in MAPS],
+        "baseImages": base_images(folder, sets), "baseGroup": livery_group(names[0]),
+        "resolutions": {name: int(bpy.data.materials[name][SIZE_PROP]) for name in sets
+                        if SIZE_PROP in bpy.data.materials[name]},
     }
     (folder / f"{root}.painter.json").write_text(json.dumps(sidecar, indent=2) + "\n", encoding="utf-8")
     return {**sidecar, "folder": str(folder), "meshes": len(meshes), "warnings": warnings}

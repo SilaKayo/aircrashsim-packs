@@ -14,7 +14,7 @@ Every pack is exported from one Blender scene that follows this contract, whatev
 |---|---|
 | `pack.id` | the pack's id (formats.md §2); Prepare Scene sets the `.blend`'s name |
 | `pack.license` | the license the pack is published under (SPDX id); Prepare Scene sets `LicenseRef-KayoGames`, the FlightGear importer the license its upstream files combine to |
-| `pack.mobileMaxPx` | the mobile flavor's largest texture side, 1024 when absent |
+| `pack.sdMaxPx` | the sd flavor's largest texture side, 1024 when absent; a texture set's own `sdSize` (§5.2) replaces it for that set's textures |
 
 ## 2. Collections
 
@@ -76,7 +76,7 @@ Tables, parameters and command axes (formats.md §4.2 and §4.3) aren't objects.
 
 - **Principled BSDF** only, with image textures on Base Color, Alpha, Normal (through a Normal Map node), and Roughness and Metallic fed from one ORM image (occlusion R, roughness G, metallic B).
 - **Non-overlapping UVs** on the first UV map of every textured mesh, because Substance Painter bakes and paints through it. A second UV map is allowed, for example for a lightmap.
-- **Image names** are the file names in `textures/<livery>/`. The default livery's set is in the scene. Each other livery is a Painter layer group exported as a full set of the same file names.
+- **Image names** are the file names in `textures/<livery>/`. The default livery's set is in the scene. Every livery is a Painter layer group (§5.1) exported as a full set of the same file names.
 
 ### 5.1 Substance Painter
 
@@ -87,8 +87,9 @@ painter/
   <id>_low.fbx               Exterior and Cockpit (not the LOD copies), part groups and hidden parts included,
                              triangulated; each mesh named <name>_low
   <id>_high.fbx              the meshes of the Bake.High collection, each named <low mesh name>_high, when it has any
-  <id>.painter.json          the files, the texture sets, the liveries, the normal format (OpenGL)
+  <id>.painter.json          the files, the texture sets, the liveries and their layer groups, the normal format (OpenGL), the base images, the sets' own sizes
   aircraft-pack-export.json  the export preset
+  source/<Set>_BaseColor.png the source look baked onto the new UVs (§5.2): each set's Base layer
   <id>.spp                   the Painter project, made from <id>_low.fbx with OpenGL normals
 textures/<livery>/
   <Material>_BaseColor.png   sRGB, opacity in alpha
@@ -97,8 +98,29 @@ textures/<livery>/
 ```
 
 - **Bake.High** is a collection anywhere in the scene, usually under `Reference`, holding high-poly meshes to bake from. The `_low` and `_high` suffixes are Painter's bake match by mesh name; they exist only in the FBX files, the scene's own names are unchanged.
-- **Liveries** are the scene property `painter.liveries` (names separated by spaces or commas; `default` when unset). The first is the default livery. Each other one is a root layer group of that name in every texture set: Painter exports one livery at a time into `textures/<livery>/` with the other liveries' groups hidden.
+- **Base layers:** the sidecar's `baseImages` names, per texture set, the source look Unwrap for Painter baked for it. A new project gets each as a fill layer's base colour named `Base`, at the bottom of the default livery's layer group (the sidecar's `baseGroup`, `Livery.<default livery>`), itself at the bottom of the set's stack (by hand: a fill layer, UV projection, only Base Color active, the image as its source), so painting starts from the model as its source showed it. Only the base colour: roughness, metallic, normals and opacity are painted in Painter.
+- **Liveries** are the scene property `painter.liveries` (names separated by spaces or commas; `default` when unset). The first is the default livery. Each livery is a root layer group `Livery.<livery>` in every texture set (the sidecar's `liveryGroups`), holding what only that livery shows; layers outside the `Livery.*` groups, such as rivets or grime, are shared by every livery. Painter exports one livery at a time into `textures/<livery>/` with the other `Livery.*` groups hidden. The prefix exists only in Painter: the folders and the pack keep the livery's own name, which is a safe folder name (letters, digits, `_`, `.`, `-`). Shared layers go above the `Livery.*` groups, since a livery's `Base` fill covers what is under it. A new livery: its name added to `painter.liveries`, then in Painter a livery's group duplicated (Duplicate, Ctrl+D, keeps its layers and strokes) and renamed `Livery.<name>`, and painted from there; each livery then exported into its own folder.
 - **Load Painter Textures** wires every material of the exported meshes, LOD copies included, to its files in `textures/<livery>/`: Base Color from `_BaseColor` (its alpha linked only when the image has transparency, the material then blended), Normal through a Normal Map node on the mesh's first UV map, Roughness and Metallic from `_ORM` through Separate Color, and the occlusion into a `glTF Material Output` group, where Blender's glTF exporter reads it. The rest of the node tree goes; the Principled BSDF keeps its other values (emission, IOR). A material without its `_BaseColor` file is left as it was. Folders of `textures/` that aren't liveries (`upstream`, the FlightGear textures) are reported, since the export would ship them as liveries.
+
+### 5.2 Unwrap for Painter
+
+A model from elsewhere often has many materials and UVs Painter can't use: tiled, mirrored, shared between parts. **Unwrap for Painter** groups its materials into a few texture sets and gives each set one clean layout. The text block `painter.sets.json` names the sets, in order, with the material names each takes (fnmatch patterns, case ignored; the first set that matches wins). The FlightGear importer writes it from the import config's `textureSets`; without one, the operator writes one set per material-name prefix (for a FlightGear import, per model file) and stops, to be merged by hand into a few sets:
+
+```json
+{"Glass": ["*glass*"], "Instruments": {"materials": ["asi.*", "alt.*"], "size": 4096, "sdSize": 2048},
+ "Wing": ["wing.*"], "Fuselage": ["fuselage.*", "tail.*"]}
+```
+
+A set is a list of patterns, or `{"materials": [patterns], "size": px, "sdSize": px}` when it needs sizes of its own (512 to 8192), such as small instrument faces. `size` is the bake's and the Painter texture set's; the others take the operator's **Bake size** (2048). The set's material keeps it as `painter.size`, and Send to Painter lists the sizes in the sidecar's `resolutions`, so the Painter project gives that texture set the same size. `sdSize` is the largest side of the set's textures in the sd flavor (§8), in place of `pack.sdMaxPx`; the material keeps it as `painter.sdSize`, and running the operator again updates it without a new unwrap.
+
+For each set not done yet (its meshes still wear other materials):
+
+- **UV maps:** every mesh's first UV map becomes its second, named `Source`; a new first map, `UVMap`, takes the layout.
+- **Unwrap:** the set's faces, across all its meshes, are unwrapped with Smart UV Project (66°), scaled to one texel density and packed into 0..1 (margin 0.4 % of the side, islands rotated). Overlaps the unwrap leaves are then separated: a face modelled twice on the same vertices lands where its copy is, a face that isn't flat can fold over itself (it is triangulated), and the packer leaves the odd sliver. The later face is detached as an island of its own and the set packed again; after two tries the islands are packed by their bounding boxes, which never overlap, at the cost of some texel density.
+- **Bake** (on by default; turned off, the model goes to Painter bare): the source materials' colours and images, read through `Source`, baked onto `UVMap` with Cycles on one joined copy of the set into `painter/source/<Set>_BaseColor.png`, the set's Base layer in Painter (§5.1), and copied to `textures/<default livery>/`. The image takes the license its sources combine to.
+- **Merge:** each mesh's materials are replaced by one material per set, named after the set: Principled BSDF with the baked image, or the sources' mean colour; transparent when all its sources are; backface culling when all its sources cull.
+
+Folders of `textures/` that no exported mesh uses any more (a FlightGear import's `textures/upstream`) move to `painter/source/`, and the images still pointing there follow them. LOD copies keep their materials: LODs are made after the unwrap. The sets' faces can be re-unwrapped by hand in Blender afterwards; a set whose meshes all wear its material is skipped when the operator runs again.
 
 ## 6. Checks
 
@@ -135,8 +157,9 @@ Another format enters through Blender's own importer (FBX, glTF, OBJ), then:
 6. **Preview** lists a slider per channel the joints use and poses them; a spin joint shows one frame's turn at 30 fps. **Reset Preview** puts the joints back at rest.
 7. **Validate** runs the checks of §6 and writes the findings to the text block `acpack-validation.txt`.
 8. **Export Pack Content** validates, then writes the pack's content to a folder (§8). It refuses a folder that holds anything but an earlier export.
-9. **Send to Painter** writes the `painter/` folder (§5.1): the low and high FBX files, the export preset and `<id>.painter.json`. It warns about meshes without a UV map or a material.
-10. **Load Painter Textures** wires the materials to a livery's Painter textures (§5.1), by default the first of `painter.liveries`.
+9. **Unwrap for Painter** merges the materials into the texture sets of `painter.sets.json` and gives each set one non-overlapping UV layout (§5.2), baking the source look onto it unless **Bake the source look** is off.
+10. **Send to Painter** writes the `painter/` folder (§5.1): the low and high FBX files, the export preset and `<id>.painter.json`. It warns about meshes without a UV map or a material.
+11. **Load Painter Textures** wires the materials to a livery's Painter textures (§5.1), by default the first of `painter.liveries`.
 
 The panel also shows the scene's **Pack id** and **Pack license** once Prepare Scene has set them. `builder/blender/validate.py` runs the checks from the command line, and `builder/blender/export_pack.py` the export.
 
@@ -151,8 +174,8 @@ The export is the scene's half of a pack: what Blender writes. `python -m acpack
   pack-data.json             the rig and flight records in the pack frame, the liveries, the part groups,
                              every file's license, the validation warnings
   common/                    exterior_lod0.glb..., cockpit.glb, sounds/
-  pc/textures/<livery>/      every livery at full size
-  mobile/textures/<livery>/  every livery scaled to pack.mobileMaxPx
+  hd/textures/<livery>/      every livery at full size
+  sd/textures/<livery>/  every livery scaled to pack.sdMaxPx, or a set's painter.sdSize
 ```
 
 - **GLBs:** Blender's glTF export of each exported collection with its part groups, hidden parts included, custom properties as `extras` and each image referenced by its file name alone (formats.md §3.1). Every joint must be a node of its GLB.

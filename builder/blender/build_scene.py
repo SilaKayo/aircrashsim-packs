@@ -40,7 +40,8 @@ def main():
     for name, text in texts.items():
         block = bpy.data.texts.new(name)
         block.write(text)
-        block["src.license"] = plan["textLicense"]
+        if name.startswith("fm."):  # the upstream's figures; painter.sets.json is our own configuration
+            block["src.license"] = plan["textLicense"]
     bpy.data.texts.new("upstream.txt").write(f"{plan['upstream']['repo']} at {plan['upstream']['commit']}\n")
 
     bpy.ops.wm.save_as_mainfile(filepath=str(blend_path), relative_remap=True, compress=True)

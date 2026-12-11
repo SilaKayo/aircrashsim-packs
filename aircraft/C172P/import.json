@@ -567,6 +567,63 @@
       ]
     }
   },
+  "textureSets": {
+    "Glass": [
+      "*glass*"
+    ],
+    "Instruments": {
+      "materials": [
+        "AI.*",
+        "hi.*",
+        "alt.*",
+        "asi.*",
+        "VSI.*",
+        "RPM.*",
+        "tc.*",
+        "adf.*",
+        "vor.*",
+        "dme.*",
+        "kx165.*",
+        "kt76a.*",
+        "kma20.*",
+        "kap140.*",
+        "kr87.*",
+        "oat.*",
+        "flaps.*",
+        "fuel-oil.*",
+        "EGT.*",
+        "clock.*",
+        "BatteryGauge.*",
+        "hobbs.*",
+        "vac.*",
+        "mag-compass.*",
+        "compass-correction-card.*",
+        "magneto-switch.*"
+      ],
+      "size": 4096,
+      "sdSize": 2048
+    },
+    "Panel": [
+      "panel.*",
+      "panel_parts.*"
+    ],
+    "Cabin": [
+      "interior.*",
+      "pedal.*",
+      "yoke.*",
+      "fire-elt.*",
+      "control-lock.*",
+      "fuel-selector.*",
+      "flat.*"
+    ],
+    "Wing": [
+      "wing.*"
+    ],
+    "Fuselage": [
+      "fuselage.*",
+      "tail.*"
+    ]
+  },
   "poh": {
     "vneKias": 158,
     "vfeKias": [

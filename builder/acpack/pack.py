@@ -4,7 +4,7 @@
 
     <staging>/aircraft/<packId>/<version>/
       manifest.json
-      <packId>-pc.zip, <packId>-mobile.zip    pack.json, the GLBs, textures, sounds, rig.bin, flight.bin, COPYING,
+      <packId>-hd.zip, <packId>-sd.zip    pack.json, the GLBs, textures, sounds, rig.bin, flight.bin, COPYING,
                                               NOTICE.md
       source.zip                              when the pack's license requires its source: the scene folder
 
@@ -23,7 +23,7 @@ from .binary import flight_bin, rig_bin
 from .hashing import sha256_bytes, sha256_file
 from .notice import render_notice
 
-FLAVORS = ("pc", "mobile")
+FLAVORS = ("hd", "sd")
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LICENSE_TEXTS = {"GPL-2.0-only": "COPYING", "GPL-2.0-or-later": "COPYING", "GPL-3.0-only": "COPYING-GPL-3.0",

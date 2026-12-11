@@ -23,8 +23,8 @@ On the CDN, each pack version sits in its own immutable folder:
 ```
 aircraft/<packId>/<version>/
   manifest.json          what the app fetches first
-  <packId>-pc.zip        PC textures
-  <packId>-mobile.zip    mobile textures
+  <packId>-hd.zip        full-size textures: desktop
+  <packId>-sd.zip        reduced textures: mobile
   source.zip             published packs only: the source archive of this version
 ```
 
@@ -41,8 +41,8 @@ The ZIPs are written with their entries sorted by path and fixed timestamps (198
   "license": "GPL-2.0-or-later",
   "source": "https://github.com/SilaKayo/aircrashsim-packs/releases/tag/<release>",
   "flavors": {
-    "pc":     { "url": "C172P-pc.zip",     "size": 123456789, "sha256": "..." },
-    "mobile": { "url": "C172P-mobile.zip", "size": 45678901,  "sha256": "..." }
+    "hd": { "url": "C172P-hd.zip", "size": 123456789, "sha256": "..." },
+    "sd": { "url": "C172P-sd.zip", "size": 45678901,  "sha256": "..." }
   }
 }
 ```
@@ -67,7 +67,7 @@ COPYING                the license text (for our own closed packs, the copyright
 NOTICE.md              authors, upstream, changes, source link
 ```
 
-`pack.json` repeats the manifest's identity (`type`, `id`, `version`, `formatVersion`, `license`, `source`), names its **`flavor`** (`pc` or `mobile`), then lists:
+`pack.json` repeats the manifest's identity (`type`, `id`, `version`, `formatVersion`, `license`, `source`), names its **`flavor`** (`hd` or `sd`), then lists:
 
 - **`files`**: every other file in the ZIP with its `path`, `size`, `sha256` and `license` (an SPDX id);
 - **`copyright`**: the upstream authors, then "Kayo Games" for our changes;
@@ -419,7 +419,7 @@ Generated from pack-info.json, UPSTREAM-LINKS.json and the licenses of the files
   "formatVersion": 1,
   "release": "<release tag>",
   "files": [
-    { "path": "aircraft/C172P/20261210T120000Z/C172P-pc.zip", "size": 123456789, "sha256": "...",
+    { "path": "aircraft/C172P/20261210T120000Z/C172P-hd.zip", "size": 123456789, "sha256": "...",
       "type": "aircraft", "pack": "C172P", "version": "20261210T120000Z" }
   ]
 }

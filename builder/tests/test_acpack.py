@@ -132,7 +132,7 @@ class ServedTest(unittest.TestCase):
 
     def test_lists_every_file(self):
         self._put("aircraft/C172P/v1/manifest.json", b"{}")
-        self._put("aircraft/C172P/v1/C172P-pc.zip", b"zip")
+        self._put("aircraft/C172P/v1/C172P-hd.zip", b"zip")
         served = build_served(self.root, "index-1")
         self.assertEqual(served["release"], "index-1")
         self.assertEqual(len(served["files"]), 2)
@@ -142,7 +142,7 @@ class ServedTest(unittest.TestCase):
         self.assertEqual(zip_record["sha256"], sha256_bytes(b"zip"))
 
     def test_stray_file_is_refused(self):
-        self._put("aircraft/C172P/v1/C172P-pc.zip", b"zip")
+        self._put("aircraft/C172P/v1/C172P-hd.zip", b"zip")
         self._put("notes.txt", b"stray")
         with self.assertRaises(ServedError):
             build_served(self.root, "index-1")
@@ -332,11 +332,11 @@ class PackTest(unittest.TestCase):
         manifest = result["manifest"]
         self.assertEqual(manifest["license"], "GPL-2.0-or-later")
         self.assertEqual(manifest["source"], self.info["source"])
-        self.assertEqual(sorted(manifest["flavors"]), ["mobile", "pc"])
+        self.assertEqual(sorted(manifest["flavors"]), ["hd", "sd"])
         folder = self.root / "staging" / "aircraft" / "PLANE" / "1"
         self.assertEqual(json.loads((folder / "manifest.json").read_text(encoding="utf-8")), manifest)
-        with zipfile.ZipFile(folder / "PLANE-mobile.zip") as archive:
-            self.assertEqual(archive.read("textures/default/skin.png"), b"mobile")
+        with zipfile.ZipFile(folder / "PLANE-sd.zip") as archive:
+            self.assertEqual(archive.read("textures/default/skin.png"), b"sd")
             for info in archive.infolist():
                 self.assertEqual(info.date_time, pack.ZIP_TIME)
             pack_json = json.loads(archive.read("pack.json"))

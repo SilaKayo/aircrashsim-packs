@@ -6,13 +6,14 @@ Substance Painter and back (docs/blender-scene.md).
 The tools are in the 3D viewport's sidebar, tab Aircraft.
 """
 
+import json
 from pathlib import Path
 
 import bmesh
 import bpy
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, PointerProperty,
                        StringProperty)
-from . import checks, export, layout, normalize, painter, rig
+from . import checks, export, layout, normalize, painter, rig, unwrap
 
 REPORT_TEXT = "acpack-validation.txt"
 _suspend_preview = False
@@ -301,6 +302,47 @@ class ACPACK_OT_export(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class ACPACK_OT_unwrap_for_painter(bpy.types.Operator):
+    """Group the materials into the texture sets of painter.sets.json, give each set one non-overlapping UV layout
+    (the old UVs kept as the map Source), bake the source look onto it and merge each set's materials into one"""
+    bl_idname = "acpack.unwrap_for_painter"
+    bl_label = "Unwrap for Painter"
+    bl_options = {"REGISTER", "UNDO"}
+
+    size: EnumProperty(name="Bake size", items=[(s, s, f"{s} px") for s in ("1024", "2048", "4096")],
+                       default="2048")
+    bake: BoolProperty(name="Bake the source look", default=True,
+                       description="The source materials' colours and images baked onto the new UVs, one image per"
+                                   " set (painter/source/<Set>_BaseColor.png), as a reference or a base to paint on")
+
+    def execute(self, context):
+        if not bpy.data.filepath:
+            self.report({"ERROR"}, "Save the .blend first: the baked textures are written beside it")
+            return {"CANCELLED"}
+        if unwrap.SETS_TEXT not in bpy.data.texts:
+            text = bpy.data.texts.new(unwrap.SETS_TEXT)
+            text.write(json.dumps(unwrap.suggest_sets(context.scene), indent=2) + "\n")
+            self.report({"WARNING"}, f"Wrote {unwrap.SETS_TEXT}, one set per material prefix: merge them into a"
+                                     " few texture sets, then run Unwrap for Painter again")
+            return {"CANCELLED"}
+        try:
+            result = unwrap.unwrap(context, Path(bpy.data.filepath).parent, int(self.size), self.bake)
+        except unwrap.UnwrapError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        if result["mixedAlpha"]:
+            self.report({"WARNING"}, f"sets mixing transparent and opaque materials (made opaque):"
+                                     f" {', '.join(result['mixedAlpha'])}")
+        if result["lods"]:
+            self.report({"WARNING"}, f"{', '.join(result['lods'])} keep their materials: make LODs after the unwrap")
+        if result["moved"]:
+            self.report({"INFO"}, f"textures/ folders no longer used, moved to painter/source/:"
+                                  f" {', '.join(result['moved'])}")
+        done = ", ".join(f"{name} ({r['materials']} materials)" for name, r in result["sets"].items())
+        self.report({"INFO"}, f"Unwrapped and baked: {done or 'nothing left to do'}")
+        return {"FINISHED"}
+
+
 class ACPACK_OT_send_to_painter(bpy.types.Operator):
     """Write painter/<id>_low.fbx (Exterior and Cockpit, triangulated, every material a texture set), the Bake.High
     meshes as <id>_high.fbx, the export preset and <id>.painter.json beside the .blend"""
@@ -401,14 +443,15 @@ class ACPACK_PT_panel(bpy.types.Panel):
 
         col = self.layout.column(align=True)
         col.label(text="Painter")
+        col.operator(ACPACK_OT_unwrap_for_painter.bl_idname, icon="UV")
         col.operator(ACPACK_OT_send_to_painter.bl_idname, icon="BRUSH_DATA")
         col.operator(ACPACK_OT_load_painter_textures.bl_idname, icon="TEXTURE")
 
 
 CLASSES = (AcpackChannel, AcpackSettings, ACPACK_OT_prepare_scene, ACPACK_OT_normalize, ACPACK_OT_pick_hinge,
            ACPACK_OT_make_joint, ACPACK_OT_set_map, ACPACK_OT_flip_sign, ACPACK_OT_preview_refresh,
-           ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_OT_export, ACPACK_OT_send_to_painter,
-           ACPACK_OT_load_painter_textures, ACPACK_PT_panel)
+           ACPACK_OT_preview_reset, ACPACK_OT_validate, ACPACK_OT_export, ACPACK_OT_unwrap_for_painter,
+           ACPACK_OT_send_to_painter, ACPACK_OT_load_painter_textures, ACPACK_PT_panel)
 
 
 def register():
