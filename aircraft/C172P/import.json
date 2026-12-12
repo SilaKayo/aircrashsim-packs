@@ -605,10 +605,13 @@
       "sdSize": 2048,
       "basis": "uastc"
     },
-    "Panel": [
-      "panel.*",
-      "panel_parts.*"
-    ],
+    "Panel": {
+      "materials": [
+        "panel.*",
+        "panel_parts.*"
+      ],
+      "basis": "uastc"
+    },
     "Cabin": [
       "interior.*",
       "pedal.*",

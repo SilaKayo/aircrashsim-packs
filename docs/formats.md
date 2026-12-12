@@ -92,6 +92,7 @@ Each `.glb` is Blender's glTF 2.0 export of one collection (blender-scene.md):
 - **Textures are external.** Materials reference images by a relative URI that the loader resolves against the current livery's folder `textures/<livery>/`. A livery is a complete set of the same file names.
 - **Materials are glTF metallic-roughness:** base colour (+ alpha), normal, and an ORM image (occlusion R, roughness G, metallic B).
 - **Images are KTX2** (`.ktx2`, `image/ktx2`) with Basis Universal supercompression, every mip included, referenced through `KHR_texture_basisu`: each texture's `source` sits in that extension, which `extensionsRequired` lists, since there is no PNG to fall back to. The app transcodes them at load to BC7 on Windows and macOS and ASTC 4x4 on iOS and Android, so they stay compressed on the GPU.
+- **Custom properties** come through as glTF `extras`. The loader doesn't need them: everything it acts on is in `rig.bin` and `flight.bin`.
 
 #### 3.1.1 Texture modes
 
@@ -103,8 +104,7 @@ A texture's role comes from its file name. The role sets its colour space and it
 | `<Set>_Normal` | linear, tangent space, OpenGL (Y up), renormalised mips | UASTC (Zstandard) | ETC1S blocks show in the lighting |
 | any other (`<Set>_ORM`) | linear | ETC1S | |
 
-A texture set can take UASTC for all its maps (blender-scene.md §5.2, the set's `basis`), for sharp detail ETC1S blurs, such as instrument faces. The builder encodes the export's PNGs with Basis Universal's `basisu` tool (builder/README.md).
-- **Custom properties** come through as glTF `extras`. The loader doesn't need them: everything it acts on is in `rig.bin` and `flight.bin`.
+A texture set can take UASTC for all its maps (blender-scene.md §5.2, the set's `basis`), for sharp detail ETC1S blurs, such as instrument faces and panel placards. A texture larger than 2048 on a side is UASTC whatever its role or set, since ETC1S loses even flat colours at that size. The builder encodes the export's PNGs with Basis Universal's `basisu` tool (builder/README.md).
 
 ### 3.2 rig.bin
 

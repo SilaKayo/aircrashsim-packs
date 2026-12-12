@@ -11,8 +11,9 @@ A texture's role comes from its file name (`<Set>_BaseColor`, `<Set>_Normal`, an
     other       ETC1S    linear         -etc1s -linear -mipmap
 
 A texture set can ask for UASTC for all its maps (pack-data.json's textureModes, from the set's `basis`), for sharp
-detail ETC1S would blur, such as instrument faces. UASTC is written with Zstandard supercompression, ETC1S with
-BasisLZ, as KHR_texture_basisu allows.
+detail ETC1S would blur, such as instrument faces and panels seen up close. A texture larger than ETC1S_MAX_PX on a
+side is UASTC whatever its role or set: basisu's ETC1S goes wrong on large textures (a flat colour shifted at 8192).
+UASTC is written with Zstandard supercompression, ETC1S with BasisLZ, as KHR_texture_basisu allows.
 
 basisu is found as `--basisu`, the ACPACK_BASISU environment variable, or on the PATH.
 """
@@ -25,6 +26,7 @@ import subprocess
 from pathlib import Path
 
 MODES = ("etc1s", "uastc")
+ETC1S_MAX_PX = 2048
 EXTENSION = "KHR_texture_basisu"
 GLB_MAGIC, GLB_JSON, GLB_VERSION = 0x46546C67, 0x4E4F534A, 2
 
@@ -38,13 +40,25 @@ def role(name: str) -> str:
     return "BaseColor" if stem.endswith("_BaseColor") else "Normal" if stem.endswith("_Normal") else "other"
 
 
-def mode_for(name: str, override: str = None) -> str:
-    """The texture's mode: the set's override, or its role's (UASTC for normal maps, ETC1S for the others)."""
+def mode_for(name: str, override: str = None, largest_px: int = 0) -> str:
+    """The texture's mode: UASTC above ETC1S_MAX_PX on a side, else the set's override, else its role's (UASTC for
+    normal maps, ETC1S for the others)."""
+    if override is not None and override not in MODES:
+        raise Ktx2Error(f"{name}: mode {override!r} is not one of {', '.join(MODES)}")
+    if largest_px > ETC1S_MAX_PX:
+        return "uastc"
     if override is not None:
-        if override not in MODES:
-            raise Ktx2Error(f"{name}: mode {override!r} is not one of {', '.join(MODES)}")
         return override
     return "uastc" if role(name) == "Normal" else "etc1s"
+
+
+def png_size(path: Path) -> tuple:
+    """(width, height) from a PNG's header"""
+    with open(path, "rb") as png:
+        head = png.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        raise Ktx2Error(f"{Path(path).name} isn't a PNG")
+    return struct.unpack(">II", head[16:24])
 
 
 def basisu_args(name: str, mode: str) -> list:

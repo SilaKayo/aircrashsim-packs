@@ -138,7 +138,8 @@ def _encode_textures(content: Path, flavors: list, modes: dict, basisu, work: Pa
             name = path.relative_to(content / flavor).as_posix()
             target = work / flavor / ktx2.ktx2_name(name)
             try:
-                ktx2.encode(path, target, ktx2.mode_for(path.name, modes.get(path.name)), command)
+                mode = ktx2.mode_for(path.name, modes.get(path.name), max(ktx2.png_size(path)))
+                ktx2.encode(path, target, mode, command)
             except ktx2.Ktx2Error as error:
                 raise PackError(str(error)) from None
             encoded[flavor][ktx2.ktx2_name(name)] = target

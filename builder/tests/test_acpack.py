@@ -350,15 +350,20 @@ class BinaryTest(unittest.TestCase):
             binary.read_container(binary.rig_bin([]) + b"x")
 
 
-# basisu's stand-in: writes "KTX2 <its options> <the PNG's bytes>" to -output_file
+# basisu's stand-in: writes "KTX2 <its options> <the PNG's bytes after its header>" to -output_file
 STUB_BASISU = """import sys
 args = sys.argv[1:]
 out = args[args.index("-output_file") + 1]
 source = next(a for a in args if a.endswith(".png"))
 options = " ".join(a for a in args if a.startswith("-") and a != "-output_file")
 with open(out, "wb") as target, open(source, "rb") as png:
-    target.write(b"KTX2 " + options.encode() + b" " + png.read())
+    target.write(b"KTX2 " + options.encode() + b" " + png.read()[24:])
 """
+
+
+def _png(width: int, height: int, body: bytes = b"") -> bytes:
+    """A PNG's signature and header (all the builder reads of it), then body"""
+    return bytes.fromhex("89504e470d0a1a0a0000000d49484452") + struct.pack(">II", width, height) + body
 
 
 def _glb(gltf: dict, binary_chunk: bytes = b"\x01\x02\x03\x04") -> bytes:
@@ -380,6 +385,9 @@ class Ktx2Test(unittest.TestCase):
         self.assertEqual(ktx2.mode_for("Hull_ORM.png"), "etc1s")
         self.assertEqual(ktx2.mode_for("Hull_Normal.png"), "uastc")
         self.assertEqual(ktx2.mode_for("Hull_BaseColor.png", "uastc"), "uastc")  # the set's own mode
+        self.assertEqual(ktx2.mode_for("Hull_BaseColor.png", largest_px=2048), "etc1s")
+        self.assertEqual(ktx2.mode_for("Hull_BaseColor.png", largest_px=4096), "uastc")  # too large for ETC1S
+        self.assertEqual(ktx2.mode_for("Hull_ORM.png", "etc1s", 4096), "uastc")  # whatever the set says
         with self.assertRaises(ktx2.Ktx2Error):
             ktx2.mode_for("Hull_BaseColor.png", "astc")
         self.assertEqual(ktx2.basisu_args("Hull_BaseColor.png", "etc1s"), ["-ktx2", "-mipmap", "-etc1s"])
@@ -427,7 +435,7 @@ class PackTest(unittest.TestCase):
         for flavor in pack.FLAVORS:
             folder = self.content / flavor / "textures" / "default"
             folder.mkdir(parents=True)
-            (folder / "skin.png").write_bytes(flavor.encode())
+            (folder / "skin.png").write_bytes(_png(1024, 1024, flavor.encode()))
         self.data = {"formatVersion": FORMAT_VERSION, "pack": "PLANE", "license": "GPL-2.0-or-later",
                      "liveries": ["default"],
                      "partGroups": [], "glb": ["exterior_lod0.glb"], "rig": [], "flight": _flight(),
@@ -530,6 +538,23 @@ class PackTest(unittest.TestCase):
         self.write()
         with self.assertRaisesRegex(pack.PackError, "not one of etc1s, uastc"):
             pack.build_pack(self.content, self.info, self.links, self.root / "staging", "2", source=False)
+
+    def test_large_textures_are_uastc(self):
+        (self.content / "hd" / "textures" / "default" / "skin.png").write_bytes(_png(4096, 2048, b"hd"))
+        self.write()
+        result = pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", source=False)
+        with zipfile.ZipFile(result["folder"] / "PLANE-sd.zip") as archive:
+            self.assertEqual(archive.read("textures/default/skin.ktx2"), b"KTX2 -ktx2 -mipmap -etc1s -linear sd")
+        with zipfile.ZipFile(result["folder"] / "PLANE-hd.zip") as archive:
+            self.assertEqual(archive.read("textures/default/skin.ktx2"), b"KTX2 -ktx2 -mipmap -uastc -linear hd")
+
+    def test_png_size(self):
+        path = self.root / "skin.png"
+        path.write_bytes(_png(4096, 2048, b"rest"))
+        self.assertEqual(ktx2.png_size(path), (4096, 2048))
+        path.write_bytes(b"GIF89a" + bytes(30))
+        with self.assertRaisesRegex(ktx2.Ktx2Error, "isn't a PNG"):
+            ktx2.png_size(path)
 
     def test_format_version_must_be_the_builders(self):
         self.data["formatVersion"] = FORMAT_VERSION + 1  # an export from another add-on version

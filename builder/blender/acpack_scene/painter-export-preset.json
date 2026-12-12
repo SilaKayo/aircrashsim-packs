@@ -18,7 +18,7 @@
         {"destChannel": "G", "srcChannel": "G", "srcMapType": "virtualMap", "srcMapName": "Normal_OpenGL"},
         {"destChannel": "B", "srcChannel": "B", "srcMapType": "virtualMap", "srcMapName": "Normal_OpenGL"}
       ],
-      "parameters": {"fileFormat": "png", "bitDepth": "8", "dithering": true}
+      "parameters": {"fileFormat": "png", "bitDepth": "8", "dithering": false}
     },
     {
       "fileName": "$textureSet_ORM",

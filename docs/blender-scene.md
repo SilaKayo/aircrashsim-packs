@@ -127,7 +127,7 @@ painter/
   <id>.spp                   the Painter project, made from <id>_low.fbx with OpenGL normals
 textures/<livery>/
   <Material>_BaseColor.png   sRGB, opacity in alpha
-  <Material>_Normal.png      tangent space, OpenGL (Y up)
+  <Material>_Normal.png      tangent space, OpenGL (Y up), undithered, since UASTC keeps dither noise
   <Material>_ORM.png         occlusion R, roughness G, metallic B
 ```
 
