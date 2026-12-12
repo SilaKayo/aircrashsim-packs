@@ -209,7 +209,7 @@ FIELDS = {f.key: f for f in (
     # Propeller disc
     Field("fm.joint", "Spinning joint", "string", "", search=_search_spin_joints),
     Field("fm.radiusM", "Radius", unit="LENGTH", default=0.95, minimum=0.01, display_size=True),
-    Field("fm.blurRpm", "Blur from", default=600.0, minimum=0.0, digits=1,
+    Field("fm.blurRpm", "Blur from", default=1000.0, minimum=0.0, digits=1,
           description="rpm at which the blur disc replaces the blades"),
     # Sounds
     Field("snd.source", "Source", "string", "", search=_search_sounds,

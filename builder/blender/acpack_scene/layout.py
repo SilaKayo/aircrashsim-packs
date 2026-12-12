@@ -185,7 +185,7 @@ def stub_records() -> list:
         {"name": "EyePoint", "collection": "Physics", "matrix": _rows(frame(FORWARD, UP, (0.3, -0.4, 0.6))),
          "props": {}, "display": "ARROWS", "size": 0.3},
         {"name": "PropellerDisc", "collection": "Physics", "matrix": _rows(frame(PORT, UP, (0, -2.3, 0))),
-         "props": {"fm.joint": "", "fm.blurRpm": 600.0, "fm.radiusM": 0.95}, "display": "CIRCLE", "size": 0.95},
+         "props": {"fm.joint": "", "fm.blurRpm": 1000.0, "fm.radiusM": 0.95}, "display": "CIRCLE", "size": 0.95},
     ]
     for name, position, steer, brake in (("Nose", (0, -1.5, -1.0), 1, -1), ("MainL", (1.1, 0.3, -1.0), 0, 0),
                                          ("MainR", (-1.1, 0.3, -1.0), 0, 1)):

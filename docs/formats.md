@@ -224,7 +224,7 @@ The physical layout and the numbers our per-surface flight model needs. Position
 
 **Exterior lights**: `name`, `kind` (marker or spot), `origin`, `direction`, `color`, `strength`, `blink` (a blink-curve name, or empty for steady), `cycleSeconds`; markers add `glowScale` and `glowSizeM`; spots add `maxIntensity`, `innerConeDeg`, `outerConeDeg` and `attenuationM`. `strength` and `maxIntensity` are multiples of the app's own marker brightness and landing-light intensity, 1 by default.
 
-**Propeller disc**: the joint node it spins with, its radius, and the rpm at which the blur disc replaces the blades.
+**Propeller disc**: the joint node it spins with, its radius, and the rpm at which the blur disc replaces the blades (1000 by default). Keep it well above the engine's idle rpm: the blades come back only 50 rpm below it, so a threshold at idle leaves the disc on for good once the engine has run faster.
 
 **Eye point**: the pilot's eye position and forward direction, for the seat camera.
 

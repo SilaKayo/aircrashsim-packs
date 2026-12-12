@@ -129,7 +129,7 @@ A sound file that isn't in the upstream (FlightGear also looks in FGData, which 
 | `wingRootM` | the wing root's distance from the centre line |
 | `surfaceMeshes` | `Stabilizer` and `Fin` → their fixed meshes |
 | `lightsExclude` | light names left out |
-| `propellerBlurRpm` | `fm.blurRpm` |
+| `propellerBlurRpm` | `fm.blurRpm` (default 1000, above the idle rpm) |
 | `aeroQbarPsf` | the dynamic pressure the aerodynamics are evaluated at (default 16) |
 | `poh` | the handbook's figures: `vneKias`, `vfeKias` (`[upToDeg, kias]` pairs), `stallCleanKcas`, `stallFullFlapsKcas`, `cruiseThrottle`, `cruiseSpeedKts` |
 | `textureSets` | texture set → material-name patterns, or `{"materials": [patterns], "size": px, "sdSize": px}` for a set with texture sizes of its own (Painter and the hd flavor, and the sd flavor), written to the scene as `painter.sets.json` for Unwrap for Painter (blender-scene.md §5.2) |

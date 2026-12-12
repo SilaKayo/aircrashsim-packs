@@ -139,7 +139,7 @@ def build_layout(model, jsb: dict, config: dict) -> dict:
         layout["propeller"] = {"position": hub, "direction": forward,
                                "radiusM": (thruster.get("diameterM") or 0.0) / 2,
                                "joint": spinner[0].name if spinner else "", "jointItem": spinner[0] if spinner else None,
-                               "blurRpm": config.get("propellerBlurRpm", 600.0),
+                               "blurRpm": config.get("propellerBlurRpm", 1000.0),
                                "engineFile": engines[engine_index]["file"], "thrusterFile": thruster.get("file", "")}
         if not spinner:
             notes.append("propeller: no visible joint on engine.propellerRpm")

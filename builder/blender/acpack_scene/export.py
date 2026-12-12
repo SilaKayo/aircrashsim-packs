@@ -341,7 +341,7 @@ def flight_records(scene, physics, tables, params) -> dict:
     if disc is not None and disc.get("fm.joint"):
         flight["propeller"] = {"joint": disc["fm.joint"],
                                "radiusM": _number(disc.get("fm.radiusM"), disc.empty_display_size),
-                               "blurRpm": _number(disc.get("fm.blurRpm"), 600.0)}
+                               "blurRpm": _number(disc.get("fm.blurRpm"), 1000.0)}
     eye = by_name["EyePoint"]
     flight["eyePoint"] = {"origin": point(_origin(eye)), "direction": direction(eye.matrix_world.to_3x3().col[0])}
     flight["tables"] = tables
