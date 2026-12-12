@@ -137,7 +137,7 @@ Channels are the values the app feeds the rig. Each has fixed units:
 | `gear.compression.<leg>` | 0..1 | strut compression of the named gear leg |
 | `gear.wheelSpeed.<leg>` | m/s | rolling speed of the named wheel |
 | `cockpit.yokePitch`, `cockpit.yokeRoll` | −1..1 | pilot command |
-| `cockpit.pedals` | −1..1 | rudder pedal command |
+| `cockpit.pedals` | −1..1 | rudder pedal command, right pedal forward positive (as `surface.rudder`) |
 | `cockpit.throttle` | 0..1 | throttle lever |
 | `cockpit.flapLever` | 0..1 | flap selector |
 | `cockpit.brake.<n>` | 0..1 | toe brake n |

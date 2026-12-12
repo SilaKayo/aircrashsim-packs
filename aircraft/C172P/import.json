@@ -76,7 +76,8 @@
       "pattern": "sim/model/c172p/cockpit/pedals-rudder",
       "channel": "cockpit.pedals",
       "low": -1,
-      "high": 1
+      "high": 1,
+      "scale": -1
     },
     {
       "pattern": "sim/multiplay/generic/float.3.",
