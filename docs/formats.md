@@ -30,7 +30,7 @@ aircraft/<packId>/<version>/
 
 A **pack id** is letters, digits and `_`, starting with a letter (`C172P`, `B737_800`): it is the CDN folder, the manifest's `id`, the ZIPs' names and the aircraft's id in the app, where it also becomes an enum value and part of text keys. Pinning, the importer, the scene's checks, packing and `SERVED.json` refuse anything else. An upstream keeps its own name in `pins.json` (§6.1).
 
-The two flavors hold the same files except the textures. **sd** is in every pack; **hd** is left out when the pack's scene turns it off or when none of its textures is larger than its sd copy, since hd would then repeat sd (blender-scene.md §8). The app downloads one flavor per pack: sd on iOS and Android, and on Windows and macOS hd when the manifest lists it, otherwise sd.
+The two flavors hold the same files except the textures. **sd** is in every pack; **hd** is left out when the pack's scene turns it off or when none of its textures is larger than its sd copy, since hd would then repeat sd (blender-scene.md §8). The app takes sd on iOS and Android; on Windows and macOS it takes hd at its highest graphics quality when the manifest lists it, otherwise sd. A flight uses the flavor already downloaded; when the player's graphics quality calls for the other one, it is downloaded in the background for a later flight.
 
 The ZIPs are written with their entries sorted by path and fixed timestamps (1980-01-01), so the same content always gives the same bytes.
 
