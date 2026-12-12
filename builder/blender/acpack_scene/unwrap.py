@@ -6,12 +6,13 @@ set given one non-overlapping UV layout, and optionally the model's look as its 
 The text block painter.sets.json names the sets, in order, with the material names each takes (fnmatch patterns,
 case ignored; the first set that matches wins):
 
-    {"Glass": ["*glass*"], "Instruments": {"materials": ["asi.*", "alt.*"], "size": 4096, "sdSize": 2048},
-     "Fuselage": ["fuselage.*", "tail.*"]}
+    {"Glass": ["*glass*"], "Instruments": {"materials": ["asi.*", "alt.*"], "size": 4096, "sdSize": 2048,
+     "basis": "uastc"}, "Fuselage": ["fuselage.*", "tail.*"]}
 
 A set given a size of its own is baked at it, and its texture set in Painter takes it (the sidecar's resolutions);
 the others take the operator's size. A set's sdSize, kept on its material as painter.sdSize, replaces
-pack.sdMaxPx for its textures in the sd flavor.
+pack.sdMaxPx for its textures in the sd flavor. A set's basis (etc1s or uastc), kept on its material as
+painter.basis, is the KTX2 mode of all its textures in the pack, in place of each map's own (formats.md §3.1).
 
 For every set not done yet (its meshes still wear other materials):
 
@@ -53,8 +54,8 @@ SIZES = (512, 1024, 2048, 4096, 8192)
 
 
 def _parse_sets() -> tuple:
-    """({set: [patterns]}, {set: size}, {set: sd size}) from painter.sets.json, in order. A set is a list of
-    patterns, or {"materials": [patterns], "size": px, "sdSize": px} for sizes of its own."""
+    """({set: [patterns]}, {set: size}, {set: sd size}, {set: basis}) from painter.sets.json, in order. A set is a
+    list of patterns, or {"materials": [patterns], "size": px, "sdSize": px, "basis": mode} for its own settings."""
     text = bpy.data.texts.get(SETS_TEXT)
     if text is None:
         raise UnwrapError(f"no {SETS_TEXT} text block: name the texture sets and the materials each takes")
@@ -64,7 +65,7 @@ def _parse_sets() -> tuple:
         raise UnwrapError(f"{SETS_TEXT}: {error}") from None
     if not isinstance(raw, dict) or not raw:
         raise UnwrapError(f"{SETS_TEXT}: an object of set names, each with a list of material patterns")
-    sets, sizes, sd = {}, {}, {}
+    sets, sizes, sd, basis = {}, {}, {}, {}
     for name, value in raw.items():
         if not painter.SAFE_NAME.match(name):
             raise UnwrapError(f"{SETS_TEXT}: set {name!r} becomes file names; use letters, digits, '_', '.', '-'")
@@ -76,8 +77,12 @@ def _parse_sets() -> tuple:
                 if value[key] not in SIZES:
                     raise UnwrapError(f"{SETS_TEXT}: set {name}'s {key} is one of {', '.join(map(str, SIZES))}")
                 into[name] = value[key]
+        if isinstance(value, dict) and "basis" in value:
+            if value["basis"] not in painter.BASIS_MODES:
+                raise UnwrapError(f"{SETS_TEXT}: set {name}'s basis is one of {', '.join(painter.BASIS_MODES)}")
+            basis[name] = value["basis"]
         sets[name] = patterns
-    return sets, sizes, sd
+    return sets, sizes, sd, basis
 
 
 def read_sets() -> dict:
@@ -475,17 +480,19 @@ def _move_unused_textures(scene, blend_dir: Path, keep: set) -> list:
     return moved
 
 
-def _set_sd_size(material, px):
-    if px:
-        material[painter.SD_SIZE_PROP] = px
-    elif painter.SD_SIZE_PROP in material:
-        del material[painter.SD_SIZE_PROP]
+def _set_pack_props(material, sd_px, basis):
+    """The set's sd size and KTX2 mode on its material, or neither when the set doesn't give them."""
+    for prop, value in ((painter.SD_SIZE_PROP, sd_px), (painter.BASIS_PROP, basis)):
+        if value:
+            material[prop] = value
+        elif prop in material:
+            del material[prop]
 
 
 def unwrap(context, blend_dir: Path, size: int = 2048, bake: bool = True) -> dict:
     """Steps 1, 2 and 4 for every set not done yet; step 3 (the source look baked) when bake is set."""
     scene = context.scene
-    sets, sizes, sd = _parse_sets()
+    sets, sizes, sd, basis = _parse_sets()
     work = plan(scene, sets)
     if work["unmatched"]:
         raise UnwrapError(f"{len(work['unmatched'])} materials match no set in {SETS_TEXT}: "
@@ -539,7 +546,7 @@ def unwrap(context, blend_dir: Path, size: int = 2048, bake: bool = True) -> dic
                     image["src.license"] = tag
             material, uniform = set_material(name, image, sorted(materials, key=lambda m: m.name))
             material[painter.SIZE_PROP] = set_size
-            _set_sd_size(material, sd.get(name))
+            _set_pack_props(material, sd.get(name), basis.get(name))
             if not uniform:
                 mixed.append(name)
             set_materials[name] = material
@@ -549,7 +556,7 @@ def unwrap(context, blend_dir: Path, size: int = 2048, bake: bool = True) -> dic
                              "seconds": {"unwrap": round(unwrapped - started, 1), "bake": round(bake_done - unwrapped, 1)}}
         for name in work["done"]:
             set_materials[name] = bpy.data.materials[name]
-            _set_sd_size(set_materials[name], sd.get(name))  # changes without a new unwrap
+            _set_pack_props(set_materials[name], sd.get(name), basis.get(name))  # changes without a new unwrap
         for obj in every:
             merge(obj, sets, set_materials)
     finally:

@@ -8,6 +8,7 @@
                                               NOTICE.md; hd only when the export wrote it
       source.zip                              when the pack's license requires its source: the scene folder
 
+The export's PNG textures are encoded to KTX2 and the GLBs pointed at them (ktx2.py, formats.md §3.1).
 The pack's license is combined from its files' (formats.md §6.4) and must be the license the scene declares.
 ZIPs are written in a fixed order with fixed timestamps, so the same content gives the same bytes.
 """
@@ -15,10 +16,11 @@ ZIPs are written in a fixed order with fixed timestamps, so the same content giv
 import datetime
 import json
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
-from . import FORMAT_VERSION, licenses
+from . import FORMAT_VERSION, ktx2, licenses
 from .binary import flight_bin, rig_bin
 from .hashing import sha256_bytes, sha256_file
 from .ids import require_pack_id
@@ -74,15 +76,15 @@ def _builder_commit():
 EXPORT_SCRIPT = Path(__file__).resolve().parents[1] / "blender" / "export_pack.py"
 
 
-def build_from_blend(blend: Path, blender: str, info: dict, links: dict, staging: Path, version: str = None) -> dict:
+def build_from_blend(blend: Path, blender: str, info: dict, links: dict, staging: Path, version: str = None,
+                     basisu=None) -> dict:
     """Export the scene in Blender (in the background, factory settings), then pack it; the scene's folder is the
     source archived for a copyleft pack."""
-    import tempfile
     blend = Path(blend).resolve()
     with tempfile.TemporaryDirectory() as work:
         content = Path(work) / "content"
         export_scene(blend, blender, content)
-        return build_pack(content, info, links, staging, version, blend.parent)
+        return build_pack(content, info, links, staging, version, blend.parent, basisu=basisu)
 
 
 def export_scene(blend: Path, blender: str, content: Path):
@@ -113,23 +115,46 @@ def unpack_flavors(result: dict, out: Path) -> list:
     return done
 
 
-def dev_from_blend(blend: Path, blender: str, info: dict, links: dict, out: Path) -> dict:
+def dev_from_blend(blend: Path, blender: str, info: dict, links: dict, out: Path, basisu=None) -> dict:
     """The development loop: the scene exported and packed in a temporary folder (no source archive, no version kept
     in staging), its flavors unzipped into <out>/<packId>/<flavor>/ for the app to reload."""
-    import tempfile
     blend = Path(blend).resolve()
     with tempfile.TemporaryDirectory() as work:
         content = Path(work) / "content"
         export_scene(blend, blender, content)
-        result = build_pack(content, info, links, Path(work) / "staging", source=False)
+        result = build_pack(content, info, links, Path(work) / "staging", source=False, basisu=basisu)
         result["unpacked"] = unpack_flavors(result, out)
         return result
 
 
+def _encode_textures(content: Path, flavors: list, modes: dict, basisu, work: Path) -> dict:
+    """{flavor: {path in the ZIP: encoded file}}: each flavor's textures/<livery>/*.png as KTX2 (ktx2.py)."""
+    command, encoded = None, {}
+    for flavor in flavors:
+        encoded[flavor] = {}
+        folder = content / flavor / "textures"
+        for path in sorted(folder.rglob("*.png")) if folder.is_dir() else []:
+            command = command or ktx2.find_basisu(basisu)
+            name = path.relative_to(content / flavor).as_posix()
+            target = work / flavor / ktx2.ktx2_name(name)
+            try:
+                ktx2.encode(path, target, ktx2.mode_for(path.name, modes.get(path.name)), command)
+            except ktx2.Ktx2Error as error:
+                raise PackError(str(error)) from None
+            encoded[flavor][ktx2.ktx2_name(name)] = target
+    return encoded
+
+
 def build_pack(content: Path, info: dict, links: dict, staging: Path, version: str = None,
-               source_dir: Path = None, source: bool = True) -> dict:
-    """`source` False leaves out source.zip whatever the license, for a pack that is never served (acpack dev)."""
-    content, staging = Path(content), Path(staging)
+               source_dir: Path = None, source: bool = True, basisu=None) -> dict:
+    """`source` False leaves out source.zip whatever the license, for a pack that is never served (acpack dev).
+    `basisu`: the encoder's path (ktx2.find_basisu)."""
+    with tempfile.TemporaryDirectory() as work:
+        return _build_pack(Path(content), info, links, Path(staging), version, source_dir, source, basisu, Path(work))
+
+
+def _build_pack(content: Path, info: dict, links: dict, staging: Path, version, source_dir, source, basisu,
+                work: Path) -> dict:
     data = json.loads((content / "pack-data.json").read_text(encoding="utf-8"))
     if data.get("formatVersion") != FORMAT_VERSION:
         raise PackError(f"pack-data.json format {data.get('formatVersion')}, this builder writes {FORMAT_VERSION}")
@@ -157,6 +182,11 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
     if copyleft and source and source_dir is None:
         raise PackError(f"{license_id} requires the source: give the scene folder")
 
+    # The textures as KTX2, and the files' records under their new names
+    encoded = _encode_textures(content, flavors, data.get("textureModes", {}), basisu, work)
+    data["files"] = {ktx2.ktx2_name(name) if name.startswith("textures/") else name: record
+                     for name, record in data["files"].items()}
+
     version = version or version_now()
     folder = staging / "aircraft" / pack_id / version
     if folder.exists():
@@ -168,7 +198,11 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
               "COPYING": _copying(license_id, info), "NOTICE.md": notice}
     for path in sorted((content / "common").rglob("*")):
         if path.is_file():
-            common[path.relative_to(content / "common").as_posix()] = path
+            name = path.relative_to(content / "common").as_posix()
+            try:
+                common[name] = ktx2.rewrite_glb(path.read_bytes()) if path.suffix == ".glb" else path
+            except ktx2.Ktx2Error as error:
+                raise PackError(f"{name}: {error}") from None
 
     copyright_lines = [f"{name}: the {name} authors" for name in (u["name"] for u in links["upstreams"])]
     copyright_lines.append("Kayo Games")
@@ -184,8 +218,10 @@ def build_pack(content: Path, info: dict, links: dict, staging: Path, version: s
         flavor_dir = content / flavor
         if flavor_dir.is_dir():
             for path in sorted(flavor_dir.rglob("*")):
-                if path.is_file():
-                    entries[path.relative_to(flavor_dir).as_posix()] = path
+                name = path.relative_to(flavor_dir).as_posix()
+                if path.is_file() and name not in encoded[flavor] and ktx2.ktx2_name(name) not in encoded[flavor]:
+                    entries[name] = path
+        entries.update(encoded[flavor])  # the textures as KTX2, in place of their PNGs
         files = []
         for name, value in sorted(entries.items()):
             blob = value if isinstance(value, bytes) else Path(value).read_bytes()

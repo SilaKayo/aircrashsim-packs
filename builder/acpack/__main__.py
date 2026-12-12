@@ -9,10 +9,13 @@
   fg-import  --aircraft CLONE --config IMPORT.json --pins PINS.json --out SCENE-FOLDER
              [--links UPSTREAM-LINKS.json] [--blender PATH]
   pack    --content EXPORTED --info PACK-INFO.json [--links UPSTREAM-LINKS.json] --out STAGING
-          [--version V] [--source SCENE-FOLDER]
+          [--version V] [--source SCENE-FOLDER] [--basisu PATH]
   build   --blend SCENE.blend --blender PATH --info PACK-INFO.json [--links UPSTREAM-LINKS.json] --out STAGING
-          [--version V]
+          [--version V] [--basisu PATH]
   dev     --blend SCENE.blend --blender PATH --info PACK-INFO.json [--links UPSTREAM-LINKS.json] --out UNPACKED
+          [--basisu PATH]
+
+pack, build and dev encode the textures with Basis Universal's basisu: --basisu, else ACPACK_BASISU, else the PATH.
 """
 
 import argparse
@@ -23,6 +26,9 @@ from pathlib import Path
 from .notice import render_notice
 from .served import build_served
 from .upstream import build_upstream_links, write_json
+
+
+BASISU_HELP = "Basis Universal's basisu, which encodes the textures to KTX2; default: ACPACK_BASISU, else the PATH"
 
 
 def _load(path: str) -> dict:
@@ -76,6 +82,7 @@ def main(argv=None) -> int:
     pack.add_argument("--out", required=True, help="the CDN staging folder")
     pack.add_argument("--version", help="default: now, UTC (20261210T120000Z)")
     pack.add_argument("--source", help="the scene folder, archived as source.zip when the license requires it")
+    pack.add_argument("--basisu", help=BASISU_HELP)
 
     build = commands.add_parser("build", help="export a scene in Blender, then pack it")
     build.add_argument("--blend", required=True)
@@ -84,6 +91,7 @@ def main(argv=None) -> int:
     build.add_argument("--links")
     build.add_argument("--out", required=True)
     build.add_argument("--version")
+    build.add_argument("--basisu", help=BASISU_HELP)
 
     dev = commands.add_parser("dev", help="export and pack a scene, unzipped for the app's development commands")
     dev.add_argument("--blend", required=True)
@@ -91,6 +99,7 @@ def main(argv=None) -> int:
     dev.add_argument("--info", required=True)
     dev.add_argument("--links")
     dev.add_argument("--out", required=True, help="the flavors go to <out>/<packId>/<flavor>/")
+    dev.add_argument("--basisu", help=BASISU_HELP)
 
     args = parser.parse_args(argv)
     try:
@@ -120,12 +129,13 @@ def main(argv=None) -> int:
         elif args.command == "pack":
             from .pack import build_pack
             result = build_pack(Path(args.content), _load(args.info), _load(args.links) if args.links else None,
-                                Path(args.out), args.version, Path(args.source) if args.source else None)
+                                Path(args.out), args.version, Path(args.source) if args.source else None,
+                                basisu=args.basisu)
             _print_pack(result)
         elif args.command == "dev":
             from .pack import dev_from_blend
             result = dev_from_blend(Path(args.blend), args.blender, _load(args.info),
-                                    _load(args.links) if args.links else None, Path(args.out))
+                                    _load(args.links) if args.links else None, Path(args.out), args.basisu)
             manifest = result["manifest"]
             print(f"{manifest['id']} ({manifest['license']}): "
                   + ", ".join(str(path) for path in result["unpacked"]) + "; in the app: ac.PackReload")
@@ -134,7 +144,8 @@ def main(argv=None) -> int:
         else:
             from .pack import build_from_blend
             result = build_from_blend(Path(args.blend), args.blender, _load(args.info),
-                                      _load(args.links) if args.links else None, Path(args.out), args.version)
+                                      _load(args.links) if args.links else None, Path(args.out), args.version,
+                                      args.basisu)
             _print_pack(result)
     except (ValueError, OSError) as error:
         print(f"acpack {args.command}: {error}", file=sys.stderr)

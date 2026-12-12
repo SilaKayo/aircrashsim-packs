@@ -5,12 +5,14 @@
 import json
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
-from acpack import binary, licenses, pack
+from acpack import FORMAT_VERSION, binary, ktx2, licenses, pack
 from acpack.__main__ import main
 from acpack.hashing import git_blob_id, sha256_bytes
 from acpack.ids import PackIdError, is_pack_id, require_pack_id, suggest_pack_id
@@ -348,18 +350,86 @@ class BinaryTest(unittest.TestCase):
             binary.read_container(binary.rig_bin([]) + b"x")
 
 
+# basisu's stand-in: writes "KTX2 <its options> <the PNG's bytes>" to -output_file
+STUB_BASISU = """import sys
+args = sys.argv[1:]
+out = args[args.index("-output_file") + 1]
+source = next(a for a in args if a.endswith(".png"))
+options = " ".join(a for a in args if a.startswith("-") and a != "-output_file")
+with open(out, "wb") as target, open(source, "rb") as png:
+    target.write(b"KTX2 " + options.encode() + b" " + png.read())
+"""
+
+
+def _glb(gltf: dict, binary_chunk: bytes = b"\x01\x02\x03\x04") -> bytes:
+    text = json.dumps(gltf).encode("utf-8")
+    text += b" " * (-len(text) % 4)
+    body = (struct.pack("<II", len(text), 0x4E4F534A) + text
+            + struct.pack("<II", len(binary_chunk), 0x004E4942) + binary_chunk)
+    return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
+
+
+def _glb_json(data: bytes) -> dict:
+    size = struct.unpack_from("<I", data, 12)[0]
+    return json.loads(data[20:20 + size])
+
+
+class Ktx2Test(unittest.TestCase):
+    def test_mode_and_options_by_role(self):
+        self.assertEqual(ktx2.mode_for("Hull_BaseColor.png"), "etc1s")
+        self.assertEqual(ktx2.mode_for("Hull_ORM.png"), "etc1s")
+        self.assertEqual(ktx2.mode_for("Hull_Normal.png"), "uastc")
+        self.assertEqual(ktx2.mode_for("Hull_BaseColor.png", "uastc"), "uastc")  # the set's own mode
+        with self.assertRaises(ktx2.Ktx2Error):
+            ktx2.mode_for("Hull_BaseColor.png", "astc")
+        self.assertEqual(ktx2.basisu_args("Hull_BaseColor.png", "etc1s"), ["-ktx2", "-mipmap", "-etc1s"])
+        self.assertEqual(ktx2.basisu_args("Hull_ORM.png", "etc1s"), ["-ktx2", "-mipmap", "-etc1s", "-linear"])
+        self.assertEqual(ktx2.basisu_args("Hull_Normal.png", "uastc"),
+                         ["-ktx2", "-mipmap", "-uastc", "-normal_map", "-mip_renorm"])
+        self.assertEqual(ktx2.ktx2_name("textures/default/Hull_ORM.png"), "textures/default/Hull_ORM.ktx2")
+        self.assertEqual(ktx2.ktx2_name("sounds/engine.wav"), "sounds/engine.wav")
+
+    def test_glb_points_at_ktx2(self):
+        gltf = {"asset": {"version": "2.0"}, "extensionsUsed": ["KHR_materials_emissive_strength"],
+                "images": [{"uri": "Hull_BaseColor.png", "mimeType": "image/png"}, {"uri": "Hull_Normal.png"},
+                           {"bufferView": 0, "mimeType": "image/jpeg"}],
+                "textures": [{"source": 0, "sampler": 0}, {"source": 1}, {"source": 2}]}
+        data = ktx2.rewrite_glb(_glb(gltf))
+        self.assertEqual(len(data), struct.unpack_from("<I", data, 8)[0])
+        self.assertEqual(struct.unpack_from("<I", data, 12)[0] % 4, 0)
+        out = _glb_json(data)
+        self.assertEqual(out["images"][0], {"uri": "Hull_BaseColor.ktx2", "mimeType": "image/ktx2"})
+        self.assertEqual(out["images"][1]["uri"], "Hull_Normal.ktx2")
+        self.assertEqual(out["textures"][0], {"sampler": 0, "extensions": {"KHR_texture_basisu": {"source": 0}}})
+        self.assertEqual(out["textures"][2], {"source": 2})  # an embedded image is left as it is
+        self.assertEqual(out["extensionsUsed"], ["KHR_materials_emissive_strength", "KHR_texture_basisu"])
+        self.assertEqual(out["extensionsRequired"], ["KHR_texture_basisu"])
+        self.assertTrue(data.endswith(struct.pack("<II", 4, 0x004E4942) + b"\x01\x02\x03\x04"))  # BIN kept
+        plain = _glb({"asset": {"version": "2.0"}})
+        self.assertEqual(ktx2.rewrite_glb(plain), plain)
+        with self.assertRaises(ktx2.Ktx2Error):
+            ktx2.rewrite_glb(b"glTF")
+
+
 class PackTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
+        stub = self.root / "basisu_stub.py"
+        stub.write_text(STUB_BASISU, encoding="utf-8")
+        patcher = mock.patch.object(pack.ktx2, "find_basisu", lambda explicit=None: [sys.executable, str(stub)])
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.content = self.root / "content"
         (self.content / "common").mkdir(parents=True)
-        (self.content / "common" / "exterior_lod0.glb").write_bytes(b"glTF")
+        (self.content / "common" / "exterior_lod0.glb").write_bytes(
+            _glb({"asset": {"version": "2.0"}, "images": [{"uri": "skin.png"}], "textures": [{"source": 0}]}))
         for flavor in pack.FLAVORS:
             folder = self.content / flavor / "textures" / "default"
             folder.mkdir(parents=True)
             (folder / "skin.png").write_bytes(flavor.encode())
-        self.data = {"formatVersion": 1, "pack": "PLANE", "license": "GPL-2.0-or-later", "liveries": ["default"],
+        self.data = {"formatVersion": FORMAT_VERSION, "pack": "PLANE", "license": "GPL-2.0-or-later",
+                     "liveries": ["default"],
                      "partGroups": [], "glb": ["exterior_lod0.glb"], "rig": [], "flight": _flight(),
                      "files": {"exterior_lod0.glb": {"license": "GPL-2.0-or-later"},
                                "textures/default/skin.png": {"license": "GPL-2.0-or-later"},
@@ -423,8 +493,14 @@ class PackTest(unittest.TestCase):
         self.assertEqual(sorted(manifest["flavors"]), ["hd", "sd"])
         folder = self.root / "staging" / "aircraft" / "PLANE" / "1"
         self.assertEqual(json.loads((folder / "manifest.json").read_text(encoding="utf-8")), manifest)
+        self.assertEqual(manifest["formatVersion"], FORMAT_VERSION)
         with zipfile.ZipFile(folder / "PLANE-sd.zip") as archive:
-            self.assertEqual(archive.read("textures/default/skin.png"), b"sd")
+            # the textures as KTX2 (skin is neither _BaseColor nor _Normal: ETC1S, linear), the GLB pointed at them
+            self.assertNotIn("textures/default/skin.png", archive.namelist())
+            self.assertEqual(archive.read("textures/default/skin.ktx2"), b"KTX2 -ktx2 -mipmap -etc1s -linear sd")
+            glb = _glb_json(archive.read("exterior_lod0.glb"))
+            self.assertEqual(glb["images"][0]["uri"], "skin.ktx2")
+            self.assertEqual(glb["textures"][0]["extensions"]["KHR_texture_basisu"]["source"], 0)
             for info in archive.infolist():
                 self.assertEqual(info.date_time, pack.ZIP_TIME)
             pack_json = json.loads(archive.read("pack.json"))
@@ -432,6 +508,9 @@ class PackTest(unittest.TestCase):
             licenses_by_path = {f["path"]: f["license"] for f in pack_json["files"]}
             self.assertEqual(licenses_by_path["sounds/engine.wav"], "CC0-1.0")
             self.assertEqual(licenses_by_path["rig.bin"], "GPL-2.0-or-later")
+            self.assertIn("textures/default/skin.ktx2", licenses_by_path)
+        with zipfile.ZipFile(folder / "PLANE-hd.zip") as archive:
+            self.assertEqual(archive.read("textures/default/skin.ktx2"), b"KTX2 -ktx2 -mipmap -etc1s -linear hd")
             notice = archive.read("NOTICE.md").decode("utf-8")
             self.assertIn("`sounds/engine.wav`, CC0-1.0, by Someone", notice)
             self.assertIn("## Upstream", notice)
@@ -439,6 +518,24 @@ class PackTest(unittest.TestCase):
         with zipfile.ZipFile(folder / "source.zip") as archive:
             self.assertEqual(sorted(archive.namelist()), ["PLANE/NOTICE.md", "PLANE/PLANE.blend", "PLANE/SOURCE.md",
                                                           "PLANE/pack-info.json"])
+
+    def test_texture_modes(self):
+        # a texture set's own mode (pack-data.json's textureModes, by image file)
+        self.data["textureModes"] = {"skin.png": "uastc"}
+        self.write()
+        result = pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", source=False)
+        with zipfile.ZipFile(result["folder"] / "PLANE-sd.zip") as archive:
+            self.assertEqual(archive.read("textures/default/skin.ktx2"), b"KTX2 -ktx2 -mipmap -uastc -linear sd")
+        self.data["textureModes"] = {"skin.png": "png"}
+        self.write()
+        with self.assertRaisesRegex(pack.PackError, "not one of etc1s, uastc"):
+            pack.build_pack(self.content, self.info, self.links, self.root / "staging", "2", source=False)
+
+    def test_format_version_must_be_the_builders(self):
+        self.data["formatVersion"] = FORMAT_VERSION + 1  # an export from another add-on version
+        self.write()
+        with self.assertRaisesRegex(pack.PackError, f"format {FORMAT_VERSION + 1}, this builder writes {FORMAT_VERSION}"):
+            pack.build_pack(self.content, self.info, self.links, self.root / "staging", "1", source=False)
 
     def test_license_must_match_the_scene(self):
         self.data["license"] = licenses.OWN_LICENSE  # the upstream is GPL: the pack can't be closed

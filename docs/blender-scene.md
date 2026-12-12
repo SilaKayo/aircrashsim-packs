@@ -142,11 +142,11 @@ textures/<livery>/
 A model from elsewhere often has many materials and UVs Painter can't use: tiled, mirrored, shared between parts. **Unwrap for Painter** groups its materials into a few texture sets and gives each set one clean layout. The text block `painter.sets.json` names the sets, in order, with the material names each takes (fnmatch patterns, case ignored; the first set that matches wins). The FlightGear importer writes it from the import config's `textureSets`; without one, the operator writes one set per material-name prefix (for a FlightGear import, per model file) and stops, to be merged by hand into a few sets:
 
 ```json
-{"Glass": ["*glass*"], "Instruments": {"materials": ["asi.*", "alt.*"], "size": 4096, "sdSize": 2048},
+{"Glass": ["*glass*"], "Instruments": {"materials": ["asi.*", "alt.*"], "size": 4096, "sdSize": 2048, "basis": "uastc"},
  "Wing": ["wing.*"], "Fuselage": ["fuselage.*", "tail.*"]}
 ```
 
-A set is a list of patterns, or `{"materials": [patterns], "size": px, "sdSize": px}` when it needs sizes of its own (512 to 8192), such as small instrument faces. `size` is the bake's and the Painter texture set's; the others take the operator's **Bake size** (2048). The set's material keeps it as `painter.size`, and Send to Painter lists the sizes in the sidecar's `resolutions`, so the Painter project gives that texture set the same size. `sdSize` is the largest side of the set's textures in the sd flavor (§8), in place of `pack.sdMaxPx`; the material keeps it as `painter.sdSize`, and running the operator again updates it without a new unwrap.
+A set is a list of patterns, or `{"materials": [patterns], "size": px, "sdSize": px, "basis": mode}` when it needs settings of its own (512 to 8192), such as small instrument faces. `size` is the bake's and the Painter texture set's; the others take the operator's **Bake size** (2048). The set's material keeps it as `painter.size`, and Send to Painter lists the sizes in the sidecar's `resolutions`, so the Painter project gives that texture set the same size. `sdSize` is the largest side of the set's textures in the sd flavor (§8), in place of `pack.sdMaxPx`; the material keeps it as `painter.sdSize`. `basis` (`etc1s` or `uastc`) is the KTX2 mode of all the set's textures in the pack, in place of each map's own (formats.md §3.1.1): `uastc` for sharp detail such as instrument faces; the material keeps it as `painter.basis`. Running the operator again updates `painter.sdSize` and `painter.basis` without a new unwrap.
 
 For each set not done yet (its meshes still wear other materials):
 
@@ -225,7 +225,7 @@ The export is the scene's half of a pack: what Blender writes. `python -m acpack
   pack-data.json             the rig and flight records in the pack frame, the liveries, the part groups,
                              every file's license, the validation warnings
   common/                    exterior_lod0.glb..., cockpit.glb, sounds/
-  sd/textures/<livery>/      every livery scaled to pack.sdMaxPx, or a set's painter.sdSize
+  sd/textures/<livery>/      every livery (PNG) scaled to pack.sdMaxPx, or a set's painter.sdSize
   hd/textures/<livery>/      every livery at full size, when the pack has hd
 ```
 
@@ -235,4 +235,5 @@ The export is the scene's half of a pack: what Blender writes. `python -m acpack
 - **Rig:** each joint's origin and local X converted to the pack frame (formats.md §1), and its map with rotate and spin outputs negated (right-handed to left-handed).
 - **Flight:** the Physics objects as formats.md §4.1 records, positions and rotations in the pack frame; a panel's relative to its surface, its chord and span from its box. Gear fields a leg doesn't set take the app's defaults. The tables, the parameters (without `poh.*`) and the command axes come from the text blocks.
 - **Liveries:** the default livery (the folder the scene's images are in) first, then every other folder of `textures/`.
+- **Textures:** PNG, as Painter exported them. `acpack pack` encodes them to KTX2 and points the GLBs at the `.ktx2` files (formats.md §3.1); pack-data.json's `textureModes` names the images of a set given `painter.basis`, with that mode.
 - **Licenses:** the GLBs and the binary files are under `pack.license`; an image tagged `src.license` keeps its tag; a sound has its sidecar's license and credit.

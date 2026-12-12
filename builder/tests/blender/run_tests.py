@@ -9,6 +9,7 @@ tests/test_blender.py runs this when ACPACK_BLENDER names the Blender executable
 
 import json
 import math
+import os
 import struct
 import sys
 import tempfile
@@ -51,11 +52,29 @@ def _wav(path: Path, channels=1, width=2):
         wav.writeframes(b"\0" * (width * channels * 80))
 
 
-def _glb_json(path: Path) -> dict:
-    data = path.read_bytes()
+def _glb_json(path) -> dict:
+    """The JSON of a GLB file, or of a GLB's bytes"""
+    data = path if isinstance(path, bytes) else path.read_bytes()
     assert data[:4] == b"glTF"
     (size,) = struct.unpack_from("<I", data, 12)
     return json.loads(data[20:20 + size])
+
+
+KTX2_MAGIC = b"\xabKTX 20\xbb\r\n\x1a\n"
+# basisu's stand-in when ACPACK_BASISU doesn't name the real one: a file with KTX2's identifier and the options
+STUB_BASISU = """import sys
+args = sys.argv[1:]
+with open(args[args.index("-output_file") + 1], "wb") as target:
+    target.write(%r + " ".join(a for a in args if a.startswith("-")).encode())
+""" % KTX2_MAGIC
+
+
+def _basisu(folder: Path):
+    if os.environ.get("ACPACK_BASISU"):
+        return os.environ["ACPACK_BASISU"]
+    stub = folder / "basisu_stub.py"
+    stub.write_text(STUB_BASISU, encoding="utf-8")
+    return [sys.executable, str(stub)]
 
 
 def _errors(findings, check=None):
@@ -397,6 +416,7 @@ class ExportTest(Base):
             self.aircraft(folder)
             self.assertEqual(_errors(checks.run(self.scene, folder)), [])
             data = export.export_content(bpy.context, folder / "content", folder)
+            self.assertEqual(data["formatVersion"], pack.FORMAT_VERSION)
             self.assertEqual(data["pack"], "Tiny")
             self.assertEqual(data["liveries"], ["default"])
             self.assertEqual(data["files"]["sounds/engine.wav"], {"license": "CC0-1.0", "author": "A. Recordist"})
@@ -415,7 +435,8 @@ class ExportTest(Base):
             self.assertEqual(flight["sounds"][0]["origin"], [2.0, -0.0, 0.0])
             self.assertEqual(sorted(flight["axes"]), ["Brake", "Flaps", "Pitch", "Roll", "Rudder", "Throttle"])
 
-            result = pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1")
+            basisu = _basisu(folder)
+            result = pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1", basisu=basisu)
             out = result["folder"]
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["Tiny-hd.zip", "Tiny-sd.zip",
                                                                      "manifest.json"])
@@ -424,7 +445,12 @@ class ExportTest(Base):
                 names = archive.namelist()
                 self.assertEqual(names, sorted(names))
                 self.assertTrue({"pack.json", "rig.bin", "flight.bin", "COPYING", "NOTICE.md", "exterior_lod0.glb",
-                                 "sounds/engine.wav", "textures/default/skin.png"} <= set(names))
+                                 "sounds/engine.wav", "textures/default/skin.ktx2"} <= set(names))
+                self.assertNotIn("textures/default/skin.png", names)
+                self.assertEqual(archive.read("textures/default/skin.ktx2")[:12], KTX2_MAGIC)
+                glb = _glb_json(archive.read("exterior_lod0.glb"))
+                self.assertEqual([i["uri"] for i in glb["images"]], ["skin.ktx2"])
+                self.assertIn("KHR_texture_basisu", glb["extensionsRequired"])
                 self.assertIn(b"All rights reserved", archive.read("COPYING"))
                 notice = archive.read("NOTICE.md").decode("utf-8")
                 self.assertIn("`sounds/engine.wav`, CC0-1.0, by A. Recordist", notice)
@@ -447,14 +473,15 @@ class ExportTest(Base):
                 self.assertEqual(binary.read_plates(chunks["PLTS"]), [])
                 mass = binary.Reader(chunks["MASS"])
                 self.assertAlmostEqual(mass.f32(), 1000.0)
+            skin = (folder / "content" / "sd" / "textures" / "default" / "skin.png").read_bytes()
+            self.assertEqual(struct.unpack(">II", skin[16:24]), (2, 2))  # scaled to pack.sdMaxPx
             with zipfile.ZipFile(out / "Tiny-sd.zip") as archive:
-                skin = archive.read("textures/default/skin.png")
-                self.assertEqual(struct.unpack(">II", skin[16:24]), (2, 2))  # scaled to pack.sdMaxPx
+                self.assertEqual(archive.read("textures/default/skin.ktx2")[:12], KTX2_MAGIC)
 
-            again = pack.build_pack(folder / "content", self.INFO, None, folder / "staging2", "1")
+            again = pack.build_pack(folder / "content", self.INFO, None, folder / "staging2", "1", basisu=basisu)
             self.assertEqual((out / "Tiny-hd.zip").read_bytes(), (again["folder"] / "Tiny-hd.zip").read_bytes())
             with self.assertRaises(pack.PackError):  # a version is never rewritten
-                pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1")
+                pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1", basisu=basisu)
 
     def test_sd_size_per_texture_set(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -464,7 +491,10 @@ class ExportTest(Base):
             self.assertEqual(export._sd_caps(images, 2), {"skin.png": 2})  # pack.sdMaxPx
             bpy.data.materials["Skin"]["painter.sdSize"] = 4
             self.assertEqual(export._sd_caps(images, 2), {"skin.png": 4})  # the set's own
+            self.assertEqual(export._texture_modes(images), {})  # each map's own mode
+            bpy.data.materials["Skin"]["painter.basis"] = "uastc"
             data = export.export_content(bpy.context, folder / "content", folder)
+            self.assertEqual(data["textureModes"], {"skin.png": "uastc"})  # the set's own KTX2 mode
             skin = (folder / "content" / "sd" / "textures" / "default" / "skin.png").read_bytes()
             self.assertEqual(struct.unpack(">II", skin[16:24]), (4, 4))
             # Nothing was scaled, so hd would repeat sd: the export leaves it out.
@@ -483,7 +513,8 @@ class ExportTest(Base):
             data = export.export_content(bpy.context, folder / "content", folder)
             self.assertEqual((data["flavors"], data["hdSkipped"]), (["sd"], "pack.hd is off"))
             self.assertFalse((folder / "content" / "hd").exists())
-            result = pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1")
+            result = pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1",
+                                     basisu=_basisu(folder))
             self.assertEqual(sorted(p.name for p in result["folder"].iterdir()), ["Tiny-sd.zip", "manifest.json"])
             self.assertEqual(list(result["manifest"]["flavors"]), ["sd"])
 
@@ -495,9 +526,11 @@ class ExportTest(Base):
             export.export_content(bpy.context, folder / "content", folder)
             (folder / "Tiny.blend1").write_bytes(b"old")
             with self.assertRaises(pack.PackError):  # no source link
-                pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1", folder)
+                pack.build_pack(folder / "content", self.INFO, None, folder / "staging", "1", folder,
+                                basisu=_basisu(folder))
             info = dict(self.INFO, source="https://example.invalid/source")
-            result = pack.build_pack(folder / "content", info, None, folder / "staging", "2", folder)
+            result = pack.build_pack(folder / "content", info, None, folder / "staging", "2", folder,
+                                     basisu=_basisu(folder))
             self.assertEqual(result["manifest"]["source"], info["source"])
             with zipfile.ZipFile(result["folder"] / "source.zip") as archive:
                 names = set(archive.namelist())
@@ -699,8 +732,12 @@ class UnwrapTest(Base):
                 unwrap.unwrap(bpy.context, folder)
             bpy.data.texts[unwrap.SETS_TEXT].clear()
             # case ignored; the set at a size of its own
+            bpy.data.texts[unwrap.SETS_TEXT].write(json.dumps({"Hull": {"materials": ["HULL.*"], "basis": "astc"}}))
+            with self.assertRaises(unwrap.UnwrapError):  # not a KTX2 mode
+                unwrap.unwrap(bpy.context, folder)
+            bpy.data.texts[unwrap.SETS_TEXT].clear()
             bpy.data.texts[unwrap.SETS_TEXT].write(json.dumps({"Hull": {"materials": ["HULL.*"], "size": 512,
-                                                                         "sdSize": 1024}}))
+                                                                         "sdSize": 1024, "basis": "uastc"}}))
 
             result = unwrap.unwrap(bpy.context, folder, size=64)  # bakes by default, the set at its own size
             self.assertEqual(result["sets"]["Hull"]["size"], 512)
@@ -730,11 +767,13 @@ class UnwrapTest(Base):
             self.assertIn((1.0, 0.0, 0.0), colours)  # the plain material's colour
 
             self.assertEqual(bpy.data.materials["Hull"]["painter.sdSize"], 1024)
+            self.assertEqual(bpy.data.materials["Hull"]["painter.basis"], "uastc")
             bpy.data.texts[unwrap.SETS_TEXT].clear()
             bpy.data.texts[unwrap.SETS_TEXT].write(json.dumps({"Hull": {"materials": ["HULL.*"], "size": 512}}))
             again = unwrap.unwrap(bpy.context, folder)
             self.assertEqual((again["sets"], again["skipped"]), ({}, ["Hull"]))
             self.assertNotIn("painter.sdSize", bpy.data.materials["Hull"])  # follows the text, no new unwrap
+            self.assertNotIn("painter.basis", bpy.data.materials["Hull"])
             self.assertEqual(bpy.ops.acpack.send_to_painter(), {"FINISHED"})
             sidecar = json.loads(next((folder / "painter").glob("*.painter.json")).read_text(encoding="utf-8"))
             self.assertEqual(sidecar["baseImages"], {"Hull": "source/Hull_BaseColor.png"})

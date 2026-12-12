@@ -6,13 +6,14 @@ which writes the binary files, the ZIPs and the manifest.
     <out>/
       pack-data.json            the rig and flight records in the pack frame, the files' licenses
       common/                   exterior_lod0.glb..., cockpit.glb, sounds/
-      sd/textures/<livery>/     the liveries at most `pack.sdMaxPx` (1024) on a side, or a texture set's own
+      sd/textures/<livery>/     the liveries (PNG) at most `pack.sdMaxPx` (1024) on a side, or a texture set's own
                                 painter.sdSize; every pack has it
       hd/textures/<livery>/     the liveries at full size; left out when `pack.hd` is off, or when no texture is
                                 larger than its sd size (hd would repeat sd)
 
 The scene must validate (checks.py) without errors. GLBs are Blender's glTF export of each exported collection, with
 custom properties as extras and each image referenced by its file name, resolved against the livery's folder.
+`acpack pack` encodes the PNGs to KTX2 (pack-data.json's textureModes: the images of a set given painter.basis).
 """
 
 import contextlib
@@ -379,6 +380,20 @@ def _sd_caps(images: dict, default: int) -> dict:
     return {name: own.get(name, default) for name in images}
 
 
+def _texture_modes(images: dict) -> dict:
+    """{image file: KTX2 mode} for the images of a material given painter.basis (a texture set's own mode)."""
+    from .painter import BASIS_PROP
+    modes = {}
+    for material in bpy.data.materials:
+        if BASIS_PROP in material and material.use_nodes:
+            for node in material.node_tree.nodes:
+                if node.type == "TEX_IMAGE" and node.image is not None:
+                    for name, image in images.items():
+                        if image == node.image:
+                            modes[name] = str(material[BASIS_PROP])
+    return dict(sorted(modes.items()))
+
+
 def _scaled_copy(source: Path, target: Path, max_px: int) -> bool:
     """source copied to target at most max_px on a side; True when it had to be scaled down."""
     image = bpy.data.images.load(str(source), check_existing=False)
@@ -480,6 +495,9 @@ def export_content(context, out: Path, blend_dir: Path = None) -> dict:
             "license": license_id, "flavors": flavors, "liveries": liveries, "partGroups": part_groups(scene),
             "glb": [g["file"] for g in glbs], "rig": joints, "flight": flight, "files": files,
             "warnings": [f["message"] for f in findings if f["level"] == "warning"]}
+    modes = _texture_modes(images)
+    if modes:
+        data["textureModes"] = modes
     if hd_skipped:
         data["hdSkipped"] = hd_skipped
     (out / "pack-data.json").write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
